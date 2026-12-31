@@ -155,6 +155,7 @@ enum ScreenCapture {
             config.height = max(1, Int((size.height * scale).rounded()))
             if let rect { config.sourceRect = rect }
             config.showsCursor = showsCursor
+            if windowSize != nil { config.shouldBeOpaque = true }
             config.ignoreShadowsSingleWindow = trimWindowShadow
             config.captureResolution = .best
             if let colorSpace { config.colorSpaceName = colorSpace }

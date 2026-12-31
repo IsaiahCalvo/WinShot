@@ -590,6 +590,11 @@ pub unsafe extern "C" fn winshot_scroll_feed(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn winshot_scroll_replaced_rows(session: *const ScrollHandle) -> usize {
+    unsafe { handle(session) }.map_or(0, |session| session.0.replaced_rows())
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn winshot_scroll_finish(
     session: *mut ScrollHandle,
     out: *mut Raster,

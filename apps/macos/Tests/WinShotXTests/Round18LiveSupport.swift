@@ -223,12 +223,14 @@ class Round18LiveCase: XCTestCase {
     /// Windows that belong to another process. WinShot leaves its own windows out
     /// of a capture, so desktop content in these fixtures has to be foreign.
     @MainActor
-    func foreignWindows(_ specs: [(CGRect, NSColor)], level: NSWindow.Level = .floating) async throws -> ForeignWindows {
+    func foreignWindows(_ specs: [(CGRect, NSColor)], level: NSWindow.Level = .floating,
+                        titled: Bool = false) async throws -> ForeignWindows {
         let directory = try folder()
         let source = directory.appendingPathComponent("windows.swift")
         let binary = directory.appendingPathComponent("foreign-windows")
         try """
         import AppKit
+        import WebKit
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         var windows: [NSWindow] = []
@@ -236,7 +238,8 @@ class Round18LiveCase: XCTestCase {
         for spec in CommandLine.arguments.dropFirst() {
             let v = spec.split(separator: ",").map { CGFloat(Double($0)!) }
             let w = NSWindow(contentRect: NSRect(x: v[0], y: v[1], width: v[2], height: v[3]),
-                             styleMask: .borderless, backing: .buffered, defer: false)
+                             styleMask: ProcessInfo.processInfo.environment["TITLED"] == "1" ? [.titled, .resizable] : .borderless,
+                             backing: .buffered, defer: false)
             w.backgroundColor = color(Array(v[4...6]))
             w.hasShadow = false
             w.level = NSWindow.Level(rawValue: Int(ProcessInfo.processInfo.environment["LEVEL"]!)!)
@@ -274,6 +277,16 @@ class Round18LiveCase: XCTestCase {
                         view.wantsLayer = true
                         view.layer!.backgroundColor = color(Array(v[4...6])).cgColor
                         root.addSubview(view)
+                    case "html":
+                        let web = WKWebView(frame: root.bounds)
+                        root.addSubview(web)
+                        web.loadHTMLString(String(decoding: Data(base64Encoded: parts[2])!, as: UTF8.self), baseURL: nil)
+                    case "js":
+                        let web = root.subviews.compactMap { $0 as? WKWebView }.first!
+                        web.evaluateJavaScript(parts[2]) { value, error in
+                            reply(error == nil ? "ok " + String(describing: value ?? "") : "error")
+                        }
+                        return
                     case "pane":
                         let scroll = root.subviews.compactMap { $0 as? NSScrollView }.first ?? {
                             w.hasShadow = true
@@ -327,7 +340,7 @@ class Round18LiveCase: XCTestCase {
             ([rect.minX, rect.minY, rect.width, rect.height] + ForeignWindows.parts(color))
                 .map { String(Double($0)) }.joined(separator: ",")
         }
-        helper.environment = ["LEVEL": String(level.rawValue)]
+        helper.environment = ["LEVEL": String(level.rawValue), "TITLED": titled ? "1" : "0"]
         helper.standardInput = input
         helper.standardOutput = output
         try helper.run()
@@ -357,6 +370,18 @@ struct ForeignWindows {
     private func send(_ line: String) throws {
         try input.write(contentsOf: Data((line + "\n").utf8))
         XCTAssertTrue(String(decoding: output.availableData, as: UTF8.self).hasPrefix("ok"))
+    }
+
+    func loadHTML(_ html: String) throws {
+        try send("html 0 " + Data(html.utf8).base64EncodedString())
+    }
+
+    @discardableResult
+    func javascript(_ code: String) throws -> String {
+        try input.write(contentsOf: Data(("js 0 " + code + "\n").utf8))
+        let response = String(decoding: output.availableData, as: UTF8.self)
+        XCTAssertTrue(response.hasPrefix("ok "))
+        return response.dropFirst(3).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func paint(_ index: Int, _ color: NSColor) throws {

@@ -23,6 +23,8 @@ struct ScrollStitcher {
 
     func displacement(in frame: CGImage) -> Int { (try? session?.feed(frame)) ?? 0 }
 
+    var replacedRows: Int { session?.replacedRows ?? 0 }
+
     func output() -> CGImage? { try? session?.finish() }
 
     func track(_ frame: CGImage) throws -> RustScroll.Tracking {
@@ -68,6 +70,7 @@ struct ScrollSource {
     var pointerInside: @MainActor () -> Bool
     var canAutoScroll: @MainActor () -> Bool
     var post: @MainActor (_ vertical: Int32, _ horizontal: Int32) -> Void
+    var stream: ScrollStream? = nil
 }
 
 enum ScrollSpeed: CaseIterable {
@@ -143,7 +146,7 @@ enum ScrollChromeFade {
 /// Polling cadence of the capture loop (ScrollingCaptureService.cs).
 enum ScrollPolling {
     /// Manual mode: pause between polls. A sparse-probe check makes unchanged frames nearly free.
-    static let manualMilliseconds = 30
+    static let manualMilliseconds = 12
     /// Auto mode: pause between frames while the page settles after a wheel step.
     static let settleMilliseconds = 20
     /// Only an unchanged page pays this minimum wait.
@@ -153,10 +156,11 @@ enum ScrollPolling {
 
     /// Polls until the frame after a scroll has stopped changing. Nil when the page never settled.
     static func settle(before: CGImage, grab: () async throws -> CGImage, wait: (Int) async throws -> Void,
-                       milliseconds: () -> Int) async throws -> CGImage? {
+                       milliseconds: () -> Int, quietMilliseconds: Int = 0) async throws -> CGImage? {
         let start = milliseconds()
         var previous: CGImage?
         var changed = false
+        var lastChange = start
         while milliseconds() - start < settleTimeoutMilliseconds {
             try await wait(settleMilliseconds)
             let current = try await grab()
@@ -164,8 +168,10 @@ enum ScrollPolling {
             previous = current
             if !ScrollFrameProbe.identical(prior ?? before, current) {
                 changed = true
+                lastChange = milliseconds()
                 continue
             }
+            if milliseconds() - lastChange < quietMilliseconds { continue }
             if milliseconds() - start < noMovementMilliseconds,
                !changed || ScrollFrameProbe.identical(before, current) { continue }
             return current
@@ -197,6 +203,7 @@ enum ScrollFrameProbe {
     }
 
     static func identical(_ a: CGImage, _ b: CGImage) -> Bool {
+        if a === b { return true }
         guard a.width == b.width, a.height == b.height, a.bitsPerPixel == b.bitsPerPixel else { return false }
         guard let left = a.dataProvider?.data, let right = b.dataProvider?.data,
               let l = CFDataGetBytePtr(left), let r = CFDataGetBytePtr(right) else { return false }
@@ -370,17 +377,18 @@ final class ScrollPreviewView: NSView {
     /// Positive displacement scrolled down or right, so the new content is at the far end.
     /// Returns whether the picture grew; false means the view sits over content already held.
     @discardableResult
-    func add(_ frame: CGImage, displacement: Int) -> Bool {
+    func add(_ frame: CGImage, displacement: Int, replacing: Int = 0) -> Bool {
         position += displacement
         var grew = false
         if position > high {
             grew = true
-            let count = min(window0, position - high)
-            append(frame, at: window0 - count, count: count, start: window0 + high)
+            // Redraw the same overlap the core replaced at the old edge.
+            let count = min(window0, position - high + replacing)
+            append(frame, at: window0 - count, count: count, start: window0 + position - count)
             high = position
         } else if position < low {
             grew = true
-            let count = min(window0, low - position)
+            let count = min(window0, low - position + replacing)
             append(frame, at: 0, count: count, start: position)
             low = position
         }
@@ -489,6 +497,7 @@ final class ScrollingCapture: NSObject {
     private var automaticRun = 0
     private let session = SelectorSession(cancelled: false)
     private let source: ScrollSource
+    var usingScreenshotFallback: Bool { source.stream?.usingFallback ?? false }
     private let extent: CGSize
     private let region: CGRect
     private let preset: ScrollDirection?
@@ -534,13 +543,13 @@ final class ScrollingCapture: NSObject {
             throw WinShotError.message("Select an area inside one visible window.")
         }
         let filter = SCContentFilter(desktopIndependentWindow: window)
-        let snapshot = ScreenCapture.ScrollSnapshot(filter, window: frame, viewport: viewport)
+        let snapshot = ScrollStream(filter, window: frame, viewport: viewport)
         let region = ScrollGeometry.appKit(fromGlobal: viewport)
         let pointer = CGPoint(x: viewport.midX, y: viewport.midY)
         // Never inherit a held modifier from the shortcut or the target app.
         let wheelSource = CGEventSource(stateID: .privateState)
         let source = ScrollSource(
-            image: { try await snapshot.image() },
+            image: { try await snapshot.image(latest: true) },
             isVisible: { Self.visibleFrame(of: target, covering: viewport) == frame },
             pointerInside: { region.contains(NSEvent.mouseLocation) },
             canAutoScroll: {
@@ -554,7 +563,7 @@ final class ScrollingCapture: NSObject {
                     event.location = pointer
                     event.post(tap: .cghidEventTap)
                 }
-            })
+            }, stream: snapshot)
         self.init(source: source, rect: viewport, region: region, direction: direction)
     }
 
@@ -829,6 +838,7 @@ final class ScrollingCapture: NSObject {
         keys.disarm()
         task?.cancel()
         await task?.value
+        await source.stream?.stop()
         task = nil
         await fadeOutSurfaces()
         expandMotion.cancel()
@@ -908,12 +918,14 @@ final class ScrollingCapture: NSObject {
                     }
                 }
                 let image: CGImage
+                let probe: UInt64
                 if sentStep != nil, let before = lastFrame {
                     // Auto mode: poll quickly until the page has stopped moving after the wheel step.
                     let settled = try await ScrollPolling.settle(
                         before: before, grab: { try await self.source.image() },
                         wait: { try await Task.sleep(for: .milliseconds($0)) },
-                        milliseconds: { Int(epoch.duration(to: clock.now) / .milliseconds(1)) })
+                        milliseconds: { Int(epoch.duration(to: clock.now) / .milliseconds(1)) },
+                        quietMilliseconds: source.stream == nil ? 0 : 90)
                     guard let settled else {
                         // Never post another step without matching the previous one.
                         setAutomatic(false)
@@ -921,6 +933,7 @@ final class ScrollingCapture: NSObject {
                         continue
                     }
                     image = settled
+                    probe = ScrollFrameProbe.sparse(image)
                 } else {
                     try await Task.sleep(for: .milliseconds(ScrollPolling.manualMilliseconds))
                     guard !paused else { continue }
@@ -928,11 +941,15 @@ final class ScrollingCapture: NSObject {
                         recover("Target moved or is covered. Restore it to resume.")
                         continue
                     }
-                    image = try await source.image()
-                    // Manual scrolling: a frame that has not changed costs a sparse probe, not a match.
-                    let probe = ScrollFrameProbe.sparse(image)
-                    defer { lastProbe = probe }
-                    if sentStep == nil, probe == lastProbe { continue }
+                    if let stream = source.stream {
+                        image = try await stream.image(latest: false)
+                    } else {
+                        image = try await source.image()
+                    }
+                    if image === lastFrame { continue }
+                    // Confirm sparse collisions before dropping frames with very little ink.
+                    probe = ScrollFrameProbe.sparse(image)
+                    if probe == lastProbe, let lastFrame, ScrollFrameProbe.identical(lastFrame, image) { continue }
                 }
                 guard !paused else { continue }
                 guard source.isVisible() else {
@@ -941,7 +958,7 @@ final class ScrollingCapture: NSObject {
                 }
                 try Task.checkCancellation()
                 lastFrame = image
-                lastProbe = ScrollFrameProbe.sparse(image)
+                lastProbe = probe
                 var tracking = RustScroll.Tracking.stationary
                 for stitcher in stitchers where direction == nil || stitcher.direction.across == direction?.across {
                     let result = try await Task.detached { try stitcher.track(image) }.value
@@ -963,7 +980,7 @@ final class ScrollingCapture: NSObject {
                     matchedFrames += 1
                     let pixelExtent = direction?.across == true ? image.width : image.height
                     calibration?.moved(displacement, pixelExtent: pixelExtent)
-                    let grew = preview.add(image, displacement: displacement)
+                    let grew = preview.add(image, displacement: displacement, replacing: chosen?.replacedRows ?? 0)
                     partial = false
                     buttons["done"]?.title = "Done · Enter"
                     if grew {
@@ -975,6 +992,11 @@ final class ScrollingCapture: NSObject {
                         setHint(.alreadyCaptured)
                     }
                 case .stationary:
+                    if hint == .lost && direction != nil {
+                        partial = false
+                        buttons["done"]?.title = "Done · Enter"
+                        setHint(.alreadyCaptured)
+                    }
                     guard automatic, observedRun == automaticRun, let sentStep else { continue }
                     let cap = speed.cap(calibration?.maximum ?? sentStep)
                     if calibration?.stationary(after: sentStep, cap: cap) == true {

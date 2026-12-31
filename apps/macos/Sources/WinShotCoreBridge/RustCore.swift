@@ -324,6 +324,10 @@ public final class RustScroll: @unchecked Sendable {
         }
     }
 
+    public var replacedRows: Int {
+        lock.withLock { handle.map { winshot_scroll_replaced_rows($0) } ?? 0 }
+    }
+
     public func track(_ frame: CGImage) throws -> Tracking {
         do {
             let offset = try feed(frame)

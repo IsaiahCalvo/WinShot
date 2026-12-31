@@ -82,8 +82,9 @@ pub fn measure(
     let mut candidates = 0;
     let mut changed = false;
     for lane in 0..lanes {
-        let x0 = cross * lane / lanes;
-        let x1 = cross * (lane + 1) / lanes;
+        let margin = side_margin(cross);
+        let x0 = margin + (cross - 2 * margin) * lane / lanes;
+        let x1 = margin + (cross - 2 * margin) * (lane + 1) / lanes;
         let step = ((x1 - x0) / 20).max(1);
         for (view, rows) in [(before, &mut first), (after, &mut second)] {
             for (line, output) in rows.iter_mut().enumerate().take(end).skip(start) {
@@ -280,181 +281,278 @@ fn fixed_bands(before: View<'_>, after: View<'_>, axis: Axis, offset: usize) -> 
                 }
             }
         }
-        if last >= 4 && evidence >= 2 { last } else { 0 }
+        if last >= 4 && evidence >= 1 { last } else { 0 }
     };
     (find(false), find(true))
 }
 
-fn display_pixels_match(a: [u8; 4], b: [u8; 4]) -> bool {
-    (a[3] == b[3])
-        & (a[0].abs_diff(b[0]) <= 2)
-        & (a[1].abs_diff(b[1]) <= 2)
-        & (a[2].abs_diff(b[2]) <= 2)
+fn side_margin(cross: usize) -> usize {
+    (cross / 20).max(50).min(cross / 3)
 }
 
-fn measure_display_noise(
-    before: View<'_>,
-    after: View<'_>,
-    axis: Axis,
-    (leading, trailing): (usize, usize),
-    exact: Match,
-) -> Match {
-    let (length, cross) = axis.dimensions(before);
-    let end = length - trailing;
-    let max_shift = end.saturating_sub(leading + MIN_OVERLAP) as i32;
-    let columns = cross.min(48);
-    let samples = |view| {
-        (leading..end)
-            .flat_map(|y| {
-                (0..columns).map(move |x| axis.pixel(view, y, (2 * x + 1) * cross / (2 * columns)))
-            })
-            .collect::<Vec<_>>()
-    };
-    // The usual path verifies the exact match directly. Build the dense
-    // sample grids only when we need to search offsets with display noise.
-    let rows = end - leading;
-    if exact.offset != 0 {
-        let shift = exact.offset.unsigned_abs() as usize;
-        let overlap = rows - shift;
-        let (ay, by) = (
-            exact.offset.max(0) as usize,
-            (-exact.offset).max(0) as usize,
-        );
-        let step = rows.div_ceil(64);
-        let allowed = columns * overlap.div_ceil(step) / 100;
-        let mut mismatched = 0;
-        let mut moving_rows = 0;
-        for y in (0..overlap).step_by(step) {
-            let mut moving = false;
-            for x in 0..columns {
-                let x = (2 * x + 1) * cross / (2 * columns);
-                let a = axis.pixel(before, leading + y + ay, x);
-                let b = axis.pixel(after, leading + y + by, x);
-                mismatched += usize::from(a != b);
-                if a == b && !moving {
-                    let other_a = axis.pixel(after, leading + y + ay, x);
-                    let other_b = axis.pixel(before, leading + y + by, x);
-                    moving = !display_pixels_match(a, other_a) || !display_pixels_match(b, other_b);
+const ENERGY_FLOOR: f32 = 1.5;
+const MIN_INFORMATIVE: usize = 8;
+const PEAK_ZONE: i32 = 4;
+const PEAK_MARGIN: f64 = 0.05;
+
+#[derive(Clone, Copy, Default)]
+struct Strip {
+    hash: u64,
+    mean: f32,
+    energy: f32,
+}
+
+type Row = [Strip; 3];
+
+/// Sample the same columns on every frame. Keep edges out of the position
+/// estimate, but retain every pixel in the exported tiles.
+fn profile(view: View<'_>, axis: Axis) -> Vec<Row> {
+    let (length, cross) = axis.dimensions(view);
+    let margin = side_margin(cross);
+    let span = cross - 2 * margin;
+    let mut prior = vec![0i32; span];
+    (0..length)
+        .map(|y| {
+            std::array::from_fn(|s| {
+                let start = span * s / 3;
+                let end = span * (s + 1) / 3;
+                let step = (end - start).div_ceil(96).max(1);
+                let mut hash = 14_695_981_039_346_656_037u64;
+                let (mut sum, mut gradient) = (0, 0);
+                for x in (start..end).step_by(step) {
+                    let p = axis.pixel(view, y, margin + x);
+                    hash = (hash ^ u64::from(u32::from_le_bytes(p))).wrapping_mul(PRIME);
+                    let luma =
+                        (77 * i32::from(p[2]) + 151 * i32::from(p[1]) + 28 * i32::from(p[0])) >> 8;
+                    sum += luma;
+                    // Suppress the display noise floor before averaging over blank margins.
+                    if y != 0 {
+                        gradient += ((luma - prior[x]).abs() - 4).max(0);
+                    }
+                    prior[x] = luma;
                 }
-            }
-            if mismatched > allowed {
-                break;
-            }
-            moving_rows += usize::from(moving);
-        }
-        if mismatched <= allowed && moving_rows >= 6 {
-            return exact;
-        }
+                let n = (end - start).div_ceil(step).max(1) as f32;
+                Strip {
+                    hash,
+                    mean: sum as f32 / n,
+                    energy: gradient as f32 / n,
+                }
+            })
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct Correlation {
+    x: f64,
+    y: f64,
+    xx: f64,
+    yy: f64,
+    xy: f64,
+    error: f64,
+    informative: usize,
+}
+
+impl Correlation {
+    fn add(&mut self, a: Strip, b: Strip) {
+        let (x, y) = (f64::from(a.energy), f64::from(b.energy));
+        self.x += x;
+        self.y += y;
+        self.xx += x * x;
+        self.yy += y * y;
+        self.xy += x * y;
+        self.error += f64::from((a.mean - b.mean).abs());
+        self.informative += usize::from(a.energy.min(b.energy) > ENERGY_FLOOR);
     }
-    let a = samples(before);
-    let b = samples(after);
-    let row = |y| y * columns..(y + 1) * columns;
-    let moving: Vec<_> = a
-        .iter()
-        .zip(&b)
-        .map(|(&a, &b)| !display_pixels_match(a, b))
-        .collect();
-    let fits = |shift: i32, line_step: usize| {
-        let overlap = rows - shift.unsigned_abs() as usize;
-        let (ay, by) = (shift.max(0) as usize, (-shift).max(0) as usize);
-        let count = columns * overlap.div_ceil(line_step);
-        let mut mismatched = 0;
-        let mut moving_rows = 0;
-        for y in (0..overlap).step_by(line_step) {
-            let (ar, br) = (row(y + ay), row(y + by));
-            let mut moving_match = false;
-            for (i, j) in ar.zip(br) {
-                let matches = display_pixels_match(a[i], b[j]);
-                mismatched += usize::from(!matches);
-                moving_match |= matches && (moving[i] || moving[j]);
-            }
-            if mismatched * 100 > count {
+
+    fn ncc(&self, n: f64) -> f64 {
+        let variance = (n * self.xx - self.x * self.x) * (n * self.yy - self.y * self.y);
+        if variance <= 1e-8 {
+            return 0.0;
+        }
+        (n * self.xy - self.x * self.y) / variance.sqrt()
+    }
+}
+
+/// A short overlap of tall, solid stripes can have few gradients but
+/// several independently identifiable exact colors. Never count a static
+/// sidebar or a pair of alternating background/divider colors as evidence.
+fn exact_overlap(a: &[Row], b: &[Row], moving: &[usize]) -> bool {
+    let mut distinct = [[0; 3]; 4];
+    let (mut colors, mut informative) = (0, 0);
+    for (left, right) in a.iter().zip(b).skip(1) {
+        let mut key = [0; 3];
+        let mut energy = 0.0;
+        for &s in moving {
+            if left[s].hash != right[s].hash {
                 return false;
             }
-            moving_rows += usize::from(moving_match);
+            key[s] = left[s].hash;
+            energy += left[s].energy;
         }
-        // Demand broad agreement and motion on several rows. White margins alone are not evidence.
-        moving_rows >= 6
-    };
-    let mut offsets = (-max_shift..=max_shift).filter(|&shift| {
-        let overlap = rows - shift.unsigned_abs() as usize;
-        shift != 0 && fits(shift, overlap.div_ceil(64)) && fits(shift, 1)
-    });
-    match (offsets.next(), offsets.next()) {
-        (Some(offset), None) => Match {
-            offset,
-            votes: 1,
-            candidates: 1,
-            ambiguous: false,
-        },
-        (Some(_), Some(_)) => Match {
-            ambiguous: true,
-            ..Match::default()
-        },
-        _ => exact,
+        informative += usize::from(energy > ENERGY_FLOOR * moving.len() as f32);
+        if colors < distinct.len() && !distinct[..colors].contains(&key) {
+            distinct[colors] = key;
+            colors += 1;
+        }
     }
+    colors == distinct.len() && informative >= 3
 }
 
-/// Prove a clean vertical overlap before falling back to lane voting. The
-/// fingerprints only select candidates. A single byte mismatch, multiple
-/// plausible offsets, or sampled stationary content uses the normal matcher.
-fn clean_vertical_overlap(before: View<'_>, after: View<'_>) -> Option<Match> {
-    let older = before.packed_bytes()?;
-    let newer = after.packed_bytes()?;
-    let (width, height) = (before.width(), before.height());
-    if height <= MIN_OVERLAP || width < 12 {
+/// Browser text can be re-rasterized between frames. Confirm the gradient
+/// peak with the mean luma and independent votes from the nonblank strips.
+fn measure_display_noise(a: &[Row], b: &[Row], moving: &[usize]) -> Option<f64> {
+    let n = (a.len() - 1) as f64;
+    let mut strips: [Correlation; 3] = Default::default();
+    let mut combined = Correlation::default();
+    let mut min_edge = f32::MAX;
+    let mut max_edge = 0.0f32;
+    // The first gradient refers to a row outside the overlap.
+    for (left, right) in a[1..].iter().zip(&b[1..]) {
+        let (mut x, mut y) = (Strip::default(), Strip::default());
+        for &s in moving {
+            let (l, r) = (left[s], right[s]);
+            strips[s].add(l, r);
+            x.energy += l.energy;
+            y.energy += r.energy;
+            x.mean += l.mean;
+            y.mean += r.mean;
+        }
+        let count = moving.len() as f32;
+        x.energy /= count;
+        y.energy /= count;
+        x.mean /= count;
+        y.mean /= count;
+        if y.energy > ENERGY_FLOOR {
+            min_edge = min_edge.min(y.energy);
+            max_edge = max_edge.max(y.energy);
+        }
+        combined.add(x, y);
+        if combined.error > 3.0 * n {
+            return None;
+        }
+    }
+    // Repeated rules with the same edge strength can leave just one
+    // apparent peak when the next period falls below the overlap cutoff.
+    if combined.informative < MIN_INFORMATIVE || max_edge - min_edge < 0.5 {
         return None;
     }
-    let stride = width * 4;
-    let signature = |frame: &[u8], y| {
-        let row = &frame[y * stride..][..stride].as_chunks::<4>().0;
-        [row[width / 7], row[width / 2], row[width * 6 / 7]]
-    };
-    let mut winner = None;
-    let mut candidates = 0;
-    for (left, right, direction) in [(older, newer, 1), (newer, older, -1)] {
-        let anchors = [
-            signature(right, 0),
-            signature(right, 11),
-            signature(right, 23),
-        ];
-        for shift in 1..=height - MIN_OVERLAP {
-            if signature(left, shift) != anchors[0]
-                || signature(left, shift + 11) != anchors[1]
-                || signature(left, shift + 23) != anchors[2]
-            {
-                continue;
-            }
-            candidates += 1;
-            if candidates > 4 {
-                return None;
-            }
-            if left[shift * stride..] == right[..(height - shift) * stride] {
-                if winner.is_some() {
-                    return None;
-                }
-                winner = Some((shift, direction));
-            }
-        }
+    let score = combined.ncc(n);
+    if score < 0.70 {
+        return None;
     }
-    let (shift, direction) = winner?;
-    // Demand motion across several sampled rows, as the noisy matcher does.
-    let moving = (0..height)
-        .step_by(height.div_ceil(64))
-        .filter(|&y| signature(older, y) != signature(newer, y))
-        .take(6)
+    let votes = moving
+        .iter()
+        .filter(|&&s| {
+            let c = &strips[s];
+            c.informative >= MIN_INFORMATIVE && c.error <= 3.0 * n && c.ncc(n) >= 0.50
+        })
         .count();
-    (moving == 6).then_some(Match {
-        offset: shift as i32 * direction,
-        votes: 1,
-        candidates: 1,
-        ambiguous: false,
-    })
+    let active = moving
+        .iter()
+        .filter(|&&s| strips[s].informative >= MIN_INFORMATIVE)
+        .count();
+    (votes >= 2 || (active == 1 && votes == 1 && score >= 0.95)).then_some(score)
 }
 
-fn measure_overlap(before: View<'_>, after: View<'_>, axis: Axis, bands: (usize, usize)) -> Match {
-    let exact = measure(before, after, axis, bands.0, bands.1);
-    measure_display_noise(before, after, axis, bands, exact)
+#[derive(Default)]
+struct CanvasProfile {
+    rows: Vec<Row>,
+}
+
+impl CanvasProfile {
+    /// A position is relative to the *original* viewport, even after prepends.
+    /// Never infer it by integrating pairwise offsets after a missed frame.
+    fn locate(
+        &self,
+        frame: &[Row],
+        previous: &[Row],
+        bands: (usize, usize),
+        origin: i32,
+    ) -> Result<Option<i32>> {
+        let body = |len| bands.0..len - bands.1;
+        let canvas = &self.rows[body(self.rows.len())];
+        let incoming = &frame[body(frame.len())];
+        let prior = &previous[body(previous.len())];
+        let height = incoming.len();
+        let minimum = MIN_OVERLAP.max(height / 5);
+        if height < minimum {
+            return Ok(None);
+        }
+        let mut moving = Vec::with_capacity(3);
+        for s in 0..3 {
+            let changed = prior
+                .iter()
+                .zip(incoming)
+                .filter(|(a, b)| a[s].hash != b[s].hash)
+                .count();
+            if changed * 20 > height {
+                moving.push(s);
+            }
+        }
+        if moving.is_empty() {
+            return Ok(None);
+        }
+        let mut peaks = Vec::new();
+        for pos in -((height - minimum) as i32)..=(canvas.len() - minimum) as i32 {
+            let a = &canvas[pos.max(0) as usize..];
+            let b = &incoming[(-pos).max(0) as usize..];
+            let len = a.len().min(b.len());
+            // Reject implausible positions cheaply, before doing all the strip math.
+            let mut bad = 0;
+            for i in (1..len).step_by(len.div_ceil(32)) {
+                if moving
+                    .iter()
+                    .any(|&s| (a[i][s].mean - b[i][s].mean).abs() > 7.0)
+                {
+                    bad += 1;
+                    if bad > 3 {
+                        break;
+                    }
+                }
+            }
+            if bad > 3 {
+                continue;
+            }
+            if exact_overlap(&a[..len], &b[..len], &moving) {
+                peaks.push((pos, 1.0));
+            } else if let Some(score) = measure_display_noise(&a[..len], &b[..len], &moving) {
+                peaks.push((pos, score));
+            }
+        }
+        let Some(&(pos, score)) = peaks.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else {
+            return Ok(None);
+        };
+        if peaks.iter().any(|&(p, v)| {
+            p != pos
+                && (v >= score - 1e-6 || ((pos - p).abs() > PEAK_ZONE && score - v < PEAK_MARGIN))
+        }) {
+            return Err(Error::Ambiguous);
+        }
+        // A peak halfway between rows is a compositor animation frame.
+        // Wait for the next sample instead of accumulating rounding error.
+        let neighbor = |p| peaks.iter().find(|v| v.0 == p).map_or(0.0, |v| v.1);
+        let (l, r) = (neighbor(pos - 1), neighbor(pos + 1));
+        let fraction = 0.5 * (l - r) / (l + r - 2.0 * score);
+        if score < 0.999 && fraction.abs() > 0.35 {
+            return Err(Error::Ambiguous);
+        }
+        Ok(pos.checked_add(origin))
+    }
+
+    fn extend(&mut self, frame: &[Row], growth: usize, direction: i32, replace: usize) {
+        if growth == 0 {
+            return;
+        }
+        if direction > 0 {
+            self.rows.truncate(self.rows.len() - replace);
+            self.rows
+                .extend_from_slice(&frame[frame.len() - growth - replace..]);
+        } else {
+            self.rows
+                .splice(..replace, frame[..growth + replace].iter().copied());
+        }
+    }
 }
 
 struct Tile {
@@ -484,6 +582,9 @@ pub struct Session {
     direction: i32,
     incomplete: Option<Error>,
     joined_first_pair: bool,
+    replaced: usize,
+    canvas: CanvasProfile,
+    last: Vec<Row>,
 }
 
 impl Session {
@@ -509,7 +610,10 @@ impl Session {
         } else {
             first.crop(first.bounds())?
         };
+        let last = profile(first, axis);
         Ok(Self {
+            canvas: CanvasProfile { rows: last.clone() },
+            last,
             axis,
             budget,
             previous: Arc::new(previous),
@@ -521,17 +625,25 @@ impl Session {
             direction: 0,
             incomplete: None,
             joined_first_pair: false,
+            replaced: 0,
         })
     }
 
     pub fn feed(&mut self, frame: View<'_>) -> Result<Match> {
+        self.replaced = 0;
         let result = self.feed_frame(frame);
         match result {
             Err(error @ (Error::Ambiguous | Error::Limit)) => self.incomplete = Some(error),
+            Ok(_) if self.incomplete == Some(Error::Ambiguous) => self.incomplete = None,
             Ok(matched) if matched.offset != 0 => self.incomplete = None,
             _ => {}
         }
         result
+    }
+
+    /// Previously displayed rows overwritten at the advancing edge on the last feed.
+    pub fn replaced_rows(&self) -> usize {
+        self.replaced
     }
 
     fn feed_frame(&mut self, frame: View<'_>) -> Result<Match> {
@@ -561,48 +673,53 @@ impl Session {
             return Ok(Match::default());
         }
         let (length, cross) = self.axis.dimensions(frame);
-        let mut bands = self.bands;
-        let provisional = if self.tiles.is_empty() {
-            fixed_bands(previous, frame, self.axis, 0)
-        } else {
-            bands
+        let incoming = profile(frame, self.axis);
+        let locate = |bands| {
+            self.canvas
+                .locate(&incoming, &self.last, bands, self.limit.min(0))
         };
-        let clean_overlap =
-            if self.tiles.is_empty() && self.axis == Axis::Vertical && provisional == (0, 0) {
-                clean_vertical_overlap(previous, frame)
-            } else {
-                None
-            };
-        let mut measurement = clean_overlap
-            .unwrap_or_else(|| measure_overlap(previous, frame, self.axis, provisional));
-        if measurement.offset == 0 && provisional != bands {
-            measurement = measure_overlap(previous, frame, self.axis, bands);
-        }
-        if measurement.offset == 0 {
-            return Err(Error::Ambiguous);
-        }
-        let shift = measurement.offset.unsigned_abs() as usize;
-        if self.tiles.is_empty() {
-            bands = if measurement.offset > 0 {
+        let detect = |delta: i32| {
+            let shift = delta.unsigned_abs() as usize;
+            if delta >= 0 {
                 fixed_bands(previous, frame, self.axis, shift)
             } else {
                 fixed_bands(frame, previous, self.axis, shift)
-            };
-            if length.saturating_sub(bands.0 + bands.1 + shift) < MIN_OVERLAP {
+            }
+        };
+        let mut bands = self.bands;
+        let position = if let Some(position) = locate(bands)? {
+            position
+        } else {
+            // Only a lack of evidence allows retry with different bands. A
+            // competing peak or fractional frame must never be retried as a
+            // smaller, seemingly unambiguous overlap.
+            let proposed = measure(previous, frame, self.axis, 0, 0).offset;
+            let candidate = detect(proposed);
+            if candidate == bands
+                || (proposed == 0 && (candidate.0 == length / 3 || candidate.1 == length / 3))
+            {
                 return Err(Error::Ambiguous);
             }
-            if bands != provisional && bands != (0, 0) {
-                let verified = measure_overlap(previous, frame, self.axis, bands);
-                if verified.offset != measurement.offset {
-                    return Err(Error::Ambiguous);
-                }
-                measurement = verified;
+            bands = candidate;
+            locate(bands)?.ok_or(Error::Ambiguous)?
+        };
+        let delta = position - self.offset;
+        if delta == 0 {
+            return Ok(Match::default());
+        }
+        let shift = delta.unsigned_abs() as usize;
+        if shift < length {
+            let detected = detect(delta);
+            if detected != bands && detected != (0, 0) && locate(detected) == Ok(Some(position)) {
+                bands = detected;
             }
         }
-        let position = self
-            .offset
-            .checked_add(measurement.offset)
-            .ok_or(Error::Limit)?;
+        let measurement = Match {
+            offset: delta,
+            votes: 1,
+            candidates: 1,
+            ambiguous: false,
+        };
         let direction = if self.direction == 0 {
             measurement.offset.signum()
         } else {
@@ -628,11 +745,11 @@ impl Session {
             let overlap = length - shift;
             let old_overlap = previous.subview(self.axis.rect(previous, shift, overlap))?;
             let new_overlap = frame.subview(self.axis.rect(frame, 0, overlap))?;
-            if clean_overlap.is_some_and(|exact| exact.offset == measurement.offset)
-                || same_pixels(old_overlap, new_overlap)
-            {
+            if same_pixels(old_overlap, new_overlap) {
                 let strip = frame.subview(self.axis.rect(frame, overlap, shift))?;
                 Arc::make_mut(&mut self.previous).append_rows(strip)?;
+                self.canvas.extend(&incoming, growth, direction, 0);
+                self.last = incoming;
                 self.offset = position;
                 self.limit = position;
                 self.extent = extent;
@@ -642,45 +759,72 @@ impl Session {
             }
         }
         let next = Arc::new(frame.crop(frame.bounds())?);
-        let edge = if self.direction > 0 {
-            self.tiles.back_mut()
-        } else {
-            self.tiles.front_mut()
-        };
-        if let Some(tile) = edge.filter(|tile| Arc::ptr_eq(&tile.frame, &self.previous)) {
-            let view = tile.view();
-            if tile.rect != self.previous.view().bounds() {
-                let image = view.crop(view.bounds())?;
-                tile.rect = image.view().bounds();
-                tile.frame = Arc::new(image);
-            }
-        }
         if self.tiles.is_empty() {
-            let start = if direction > 0 { 0 } else { bands.0 };
-            let count = length - if direction > 0 { bands.1 } else { bands.0 };
             self.tiles.push_back(Tile {
                 frame: Arc::clone(&self.previous),
-                rect: self.axis.rect(previous, start, count),
+                rect: previous.bounds(),
             });
         }
         if growth > 0 {
-            let start = if direction > 0 {
-                length - bands.1 - growth
-            } else {
-                bands.0
-            };
+            // The old edge can contain a sticky toolbar or a rounded window
+            // corner. Replace it from inside the verified overlap. The tiles
+            // always cover exactly the canvas, even if a fixed band changes
+            // size or we finish while looking at the middle of the page.
+            let band = if direction > 0 { bands.1 } else { bands.0 };
+            let guard = (length / 16).min(40);
+            let overlap = length - growth;
+            if overlap < bands.0 + bands.1 {
+                return Err(Error::Ambiguous);
+            }
+            let replace = band + guard.min(overlap - bands.0 - bands.1);
+            let mut trim = replace;
+            while trim > 0 {
+                let tile = if direction > 0 {
+                    self.tiles.back_mut()
+                } else {
+                    self.tiles.front_mut()
+                }
+                .expect("replacement lies inside the canvas");
+                let size = self.axis.dimensions(tile.view()).0;
+                if size <= trim {
+                    trim -= size;
+                    if direction > 0 {
+                        self.tiles.pop_back();
+                    } else {
+                        self.tiles.pop_front();
+                    }
+                } else {
+                    let (start, count) = (if direction > 0 { 0 } else { trim }, size - trim);
+                    let from = if self.axis == Axis::Vertical {
+                        tile.rect.y
+                    } else {
+                        tile.rect.x
+                    };
+                    tile.rect = self
+                        .axis
+                        .rect(tile.frame.view(), from as usize + start, count);
+                    break;
+                }
+            }
+            // Retain only the new strip, not an entire viewport per scroll tick.
+            let count = growth + replace;
+            let start = if direction > 0 { length - count } else { 0 };
+            let strip = frame.crop(self.axis.rect(frame, start, count))?;
             let tile = Tile {
-                frame: Arc::clone(&next),
-                rect: self.axis.rect(frame, start, growth),
+                rect: strip.view().bounds(),
+                frame: Arc::new(strip),
             };
             if direction > 0 {
                 self.tiles.push_back(tile);
             } else {
                 self.tiles.push_front(tile);
             }
+            self.canvas.extend(&incoming, growth, direction, replace);
+            self.replaced = replace;
             self.limit = position;
             self.extent = extent;
         }
+        self.last = incoming;
         self.previous = next;
         self.bands = bands;
         self.offset = position;
@@ -702,17 +846,12 @@ impl Session {
             return Ok(Arc::unwrap_or_clone(self.previous));
         }
         let view = self.previous.view();
-        let (length, cross) = self.axis.dimensions(view);
+        let (_, cross) = self.axis.dimensions(view);
         let (w, h) = match self.axis {
             Axis::Vertical => (cross, self.extent),
             Axis::Horizontal => (self.extent, cross),
         };
         if self.axis == Axis::Vertical {
-            let count = if self.direction > 0 {
-                self.bands.1
-            } else {
-                self.bands.0
-            };
             let mut bytes = Vec::new();
             if self.direction > 0
                 && self.tiles.front().is_some_and(|tile| {
@@ -723,19 +862,6 @@ impl Session {
                 bytes = Arc::unwrap_or_clone(first.frame).into_bytes();
             }
             bytes.reserve_exact(w * h * 4 - bytes.len());
-            let append_band = |bytes: &mut Vec<u8>| {
-                let start = if self.direction > 0 {
-                    length - count
-                } else {
-                    0
-                };
-                for row in start..start + count {
-                    bytes.extend_from_slice(view.row(row));
-                }
-            };
-            if self.direction < 0 {
-                append_band(&mut bytes);
-            }
             for tile in self.tiles {
                 let tile = tile.view();
                 bytes.extend_from_slice(
@@ -743,37 +869,14 @@ impl Session {
                         .expect("vertical tiles contain complete rows"),
                 );
             }
-            if self.direction > 0 {
-                append_band(&mut bytes);
-            }
+
             return Image::from_bgra(w as u32, h as u32, bytes);
         }
         let mut output = Image::new(w as u32, h as u32)?;
-        let mut offset = if self.direction < 0 { self.bands.0 } else { 0 };
-        let mut place = |tile: View<'_>, offset| {
-            let (x, y) = match self.axis {
-                Axis::Vertical => (0, offset),
-                Axis::Horizontal => (offset, 0),
-            };
-            output.blit(tile, x as i32, y as i32);
-        };
+        let mut offset = 0;
         for tile in &self.tiles {
-            place(tile.view(), offset);
-            offset += self.axis.dimensions(tile.view()).0;
-        }
-        let count = if self.direction > 0 {
-            self.bands.1
-        } else {
-            self.bands.0
-        };
-        if count > 0 {
-            let start = if self.direction > 0 {
-                length - count
-            } else {
-                0
-            };
-            let band = view.subview(self.axis.rect(view, start, count))?;
-            place(band, if self.direction > 0 { offset } else { 0 });
+            output.blit(tile.view(), offset, 0);
+            offset += tile.rect.width;
         }
         Ok(output)
     }
