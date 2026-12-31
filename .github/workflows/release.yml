@@ -42,6 +42,9 @@ jobs:
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: '8.0.x'
+      - name: Build shared Rust library
+        shell: pwsh
+        run: cargo build --locked --release -p winshot-ffi --target x86_64-pc-windows-msvc --target-dir src/WinShot/obj/winshot-rust
       - name: Build full MSIX
         shell: powershell
         env:
@@ -71,7 +74,18 @@ jobs:
       - name: Zip
         if: inputs.destination != 'store'
         shell: pwsh
-        run: Compress-Archive -Path publish/WinShot/* -DestinationPath WinShot-win-x64.zip -Force
+        run: |
+          $ffi = 'src/WinShot/obj/winshot-rust/x86_64-pc-windows-msvc/release/winshot_ffi.dll'
+          if ((Get-FileHash publish/WinShot/winshot_ffi.dll).Hash -ne (Get-FileHash $ffi).Hash) {
+            throw 'Published Rust library differs from the Release build.'
+          }
+          Compress-Archive -Path publish/WinShot/* -DestinationPath WinShot-win-x64.zip -Force
+          $zip = [IO.Compression.ZipFile]::OpenRead("$PWD/WinShot-win-x64.zip")
+          try {
+            foreach ($name in 'WinShot.Host.exe','WinShot.exe','winshot_ffi.dll') {
+              if (!$zip.GetEntry($name).Length) { throw "Missing or empty ZIP entry $name" }
+            }
+          } finally { $zip.Dispose() }
       - name: Compile installer
         if: inputs.destination != 'store'
         shell: pwsh
