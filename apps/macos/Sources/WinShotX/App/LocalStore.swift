@@ -358,6 +358,18 @@ struct HistoryItem: Codable, Identifiable {
 }
 
 struct LocalStore {
+    // Capture commits may race a rename, prune or delete from an open History window.
+    private static let historyLock = NSRecursiveLock()
+
+    private func notifyHistory() {
+        let path = historyPath
+        if Thread.isMainThread {
+            NotificationCenter.default.post(name: Self.historyChanged, object: path)
+        } else {
+            DispatchQueue.main.async { NotificationCenter.default.post(name: Self.historyChanged, object: path) }
+        }
+    }
+
     let directory: URL
 
     init(directory: URL = StartupContext.settingsDirectory) {
@@ -450,6 +462,8 @@ struct LocalStore {
     }
 
     func rename(_ record: HistoryItem, stem: String) throws {
+        Self.historyLock.lock()
+        defer { Self.historyLock.unlock() }
         let stem = stem.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.validHistoryName(stem) else { throw WinShotError.message("Enter a valid capture name.") }
         var history = load("history.json", fallback: [HistoryItem]())
@@ -469,12 +483,14 @@ struct LocalStore {
             throw error
         }
         try? manager.removeItem(at: source)
-        NotificationCenter.default.post(name: Self.historyChanged, object: historyPath)
+        notifyHistory()
     }
 
     func delete(_ record: HistoryItem) throws { try delete([record]) }
 
     func delete(_ records: [HistoryItem]) throws {
+        Self.historyLock.lock()
+        defer { Self.historyLock.unlock() }
         let history = load("history.json", fallback: [HistoryItem]())
         let ids = Set(records.map(\.id))
         let manager = FileManager.default
@@ -493,7 +509,7 @@ struct LocalStore {
             throw error
         }
         for entry in moved { try? manager.removeItem(at: entry.temporary) }
-        NotificationCenter.default.post(name: Self.historyChanged, object: historyPath)
+        notifyHistory()
     }
 
     func export(_ records: [HistoryItem], to folder: URL) throws {
@@ -519,6 +535,8 @@ struct LocalStore {
     }
 
     func pruneHistory(olderThanDays days: Int?, now: Date = .now) throws {
+        Self.historyLock.lock()
+        defer { Self.historyLock.unlock() }
         guard let days, days > 0 else { return }
         let cutoff = now.addingTimeInterval(-86400 * Double(days))
         let expired = load("history.json", fallback: [HistoryItem]()).filter { $0.date < cutoff }
@@ -527,6 +545,8 @@ struct LocalStore {
 
     func addToHistory(_ ext: String, limit: Int, kind: String? = nil, retentionDays: Int? = nil,
                       sourceApp: String? = nil, save: (URL) throws -> Void) throws {
+        Self.historyLock.lock()
+        defer { Self.historyLock.unlock() }
         try pruneHistory(olderThanDays: retentionDays)
         let app = sourceApp?.trimmingCharacters(in: .whitespacesAndNewlines)
         let record = HistoryItem(id: UUID(), date: .now, ext: ext, kind: kind,
@@ -542,7 +562,7 @@ struct LocalStore {
             throw error
         }
         for expired in history.dropFirst(keep) { try? FileManager.default.removeItem(at: url(for: expired)) }
-        NotificationCenter.default.post(name: Self.historyChanged, object: historyPath)
+        notifyHistory()
     }
 
     static let historyChanged = Notification.Name("WinShotHistoryChanged")

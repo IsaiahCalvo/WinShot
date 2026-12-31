@@ -88,6 +88,15 @@ final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         }
     }
 
+    func clear() {
+        lock.withLock {
+            paused = true
+            pending.removeAll()
+            last = nil
+            wake()
+        }
+    }
+
     private func wake() {
         waiting?.resume()
         waiting = nil
@@ -200,7 +209,15 @@ final class ScrollStream {
         try source.addStreamOutput(frames, type: .screen,
                                    sampleHandlerQueue: DispatchQueue(label: "WinShot.scroll", qos: .userInitiated))
         stream = source
-        try await source.startCapture()
+        do {
+            try await CaptureReply<Void>.wait(for: .seconds(5)) { reply in
+                source.startCapture { error in reply(CaptureReply.value((), error)) }
+            }
+            try Task.checkCancellation()
+        } catch {
+            await stop()
+            throw error
+        }
     }
 
     var hasPendingFrames: Bool { !usingFallback && frames.hasPendingFrames }
@@ -233,7 +250,12 @@ final class ScrollStream {
     }
 
     func stop() async {
-        if let stream { try? await stream.stopCapture() }
-        stream = nil
+        guard let stream else { return }
+        self.stream = nil
+        try? stream.removeStreamOutput(frames, type: .screen)
+        frames.clear()
+        try? await BoundedCompletion.wait("Stopping scroll capture") { done in
+            stream.stopCapture { error in done.finish(error) }
+        }
     }
 }

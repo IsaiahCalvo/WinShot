@@ -27,6 +27,41 @@ struct CaptureWindow {
     var owner: pid_t? = nil
     var appName = ""
     var layer = 0
+    var obscured = false
+
+    // Never substitute desktop pixels for the independent alpha of a normal window.
+    func canUseFrozenPixels(trimCorners: Bool, cursor: Bool, bounds: [CGRect]) -> Bool {
+        guard !cursor, !obscured, bounds.contains(where: { $0.contains(frame) }) else { return false }
+        return !trimCorners || prefersWholeWindow || layer >= Int(CGWindowLevelForKey(.popUpMenuWindow))
+    }
+
+    // AppKit places some popovers and sheets at level zero. A desktop-independent
+    // capture can then return pixels from the parent behind the attached surface.
+    // Only probe a possible child. Ordinary windows keep their independent alpha.
+    func isAttachedSurface() async -> Bool {
+        guard let owner, AXIsProcessTrusted(), !Task.isCancelled else { return false }
+        let app = AXUIElementCreateApplication(owner)
+        AXUIElementSetMessagingTimeout(app, 0.04)
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(app, Float(frame.midX), Float(frame.midY), &hit) == .success else { return false }
+        let deadline = ContinuousClock.now + .milliseconds(60)
+        for _ in 0..<16 {
+            guard let element = hit, !Task.isCancelled, ContinuousClock.now < deadline else { break }
+            AXUIElementSetMessagingTimeout(element, 0.04)
+            var role: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .success else { break }
+            switch role as? String {
+            case "AXPopover", "AXSheet", "AXMenu": return true
+            case "AXWindow", "AXApplication": return false
+            default: break
+            }
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success,
+                  let parent, CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+            hit = (parent as! AXUIElement)
+        }
+        return false
+    }
 
     static let promptOwners: Set<String> = [
         "SecurityAgent", "LocalAuthenticationUIAgent", "CoreServicesUIAgent", "UserNotificationCenter",
@@ -199,6 +234,41 @@ struct CaptureWindow {
     }
 }
 
+extension NSScreen {
+    var displayID: CGDirectDisplayID {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? kCGNullDirectDisplay
+    }
+}
+
+/// One lookup per command, shared by filtered displays and independent window captures.
+@MainActor
+final class CaptureSources {
+    private let load: () async throws -> SCShareableContent
+    private var lookup: Task<SCShareableContent, Error>?
+
+    init(load: @escaping () async throws -> SCShareableContent) { self.load = load }
+
+    @discardableResult
+    func prepare() -> Task<SCShareableContent, Error> {
+        if let lookup { return lookup }
+        let task = Task { [load] in try await load() }
+        lookup = task
+        return task
+    }
+
+    func content() async throws -> SCShareableContent {
+        try Task.checkCancellation()
+        let lookup = prepare()
+        return try await withTaskCancellationHandler {
+            let value = try await lookup.value
+            try Task.checkCancellation()
+            return value
+        } onCancel: { lookup.cancel() }
+    }
+
+    func cancel() { lookup?.cancel() }
+}
+
 struct FrozenDisplay {
     let screen: NSScreen
     let id: CGDirectDisplayID
@@ -354,7 +424,8 @@ enum ScreenCapture {
         // Skip window discovery when preflight is positive. The regular capture
         // path still runs if preflight is false or this fast path fails.
         guard #available(macOS 15.2, *), CGPreflightScreenCaptureAccess(),
-              NSApp?.windows.contains(where: \.isVisible) != true,
+              let screen = NSScreen.screens.first(where: { $0.displayID == displayID }),
+              !CaptureWindows.visible(on: screen.frame),
               CGDisplayIsOnline(displayID) != 0,
               let mode = CGDisplayCopyDisplayMode(displayID) else { return nil }
         let bounds = CGDisplayBounds(displayID)
@@ -370,22 +441,46 @@ enum ScreenCapture {
             }
         }
         guard let image = capture,
-              NSApp?.windows.contains(where: \.isVisible) != true,
+              !Task.isCancelled, !CaptureWindows.visible(on: screen.frame),
               CGFloat(image.width) == crop.width, CGFloat(image.height) == crop.height else { return nil }
         return image
     }
 
-    static func freeze(_ content: SCShareableContent, only id: CGDirectDisplayID? = nil, hideIcons: Bool = false) async throws -> [FrozenDisplay] {
-        var result: [FrozenDisplay] = []
-        for screen in NSScreen.screens {
-            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-                  id == nil || number.uint32Value == id,
-                  let display = content.displays.first(where: { $0.displayID == number.uint32Value }) else { continue }
-            let image = try await snapshot(filter(display, content: content, hideIcons: hideIcons))
-            result.append(FrozenDisplay(screen: screen, id: display.displayID, image: image))
+    /// Each child submits one asynchronous screenshot. AppKit access stays
+    /// on the main actor, and completion order never changes display order.
+    static func freeze(_ content: SCShareableContent, only id: CGDirectDisplayID? = nil,
+                       hideIcons: Bool = false, cursor: Bool = false, trimShadow: Bool = true) async throws -> [FrozenDisplay] {
+        try await freezeScreens(only: id) { displayID in
+            guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                throw WinShotError.message("That display is unavailable.")
+            }
+            return try await snapshot(filter(display, content: content, hideIcons: hideIcons),
+                                      showsCursor: cursor, trimWindowShadow: trimShadow)
         }
-        guard !result.isEmpty else { throw WinShotError.message("That display is unavailable.") }
-        return result
+    }
+
+    static func freezeScreens(only id: CGDirectDisplayID? = nil,
+                              capture: @escaping @MainActor (CGDirectDisplayID) async throws -> CGImage) async throws -> [FrozenDisplay] {
+        let screens = NSScreen.screens.filter { id == nil || $0.displayID == id }
+        guard !screens.isEmpty else { throw WinShotError.message("That display is unavailable.") }
+        return try await withThrowingTaskGroup(of: (Int, CGImage).self) { group in
+            for (index, screen) in screens.enumerated() {
+                let displayID = screen.displayID
+                group.addTask {
+                    try Task.checkCancellation()
+                    let image = try await capture(displayID)
+                    try Task.checkCancellation()
+                    return (index, image)
+                }
+            }
+            var frames = [FrozenDisplay?](repeating: nil, count: screens.count)
+            for try await (index, image) in group {
+                let screen = screens[index]
+                frames[index] = FrozenDisplay(screen: screen, id: screen.displayID, image: image)
+            }
+            try Task.checkCancellation()
+            return frames.compactMap { $0 }
+        }
     }
 
     static func composite(_ displays: [FrozenDisplay]) throws -> CGImage {
@@ -449,38 +544,53 @@ enum ScreenCapture {
     }
 
     static func windowTargets(_ content: SCShareableContent) -> [CaptureWindow] {
+        windowTargets(displayBounds: content.displays.map { CGDisplayBounds($0.displayID) })
+    }
+
+    nonisolated static func windowTargets(displayBounds: [CGRect]) -> [CaptureWindow] {
         let ordered = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] ?? []
-        return windowTargets(ordered, displayBounds: content.displays.map { CGDisplayBounds($0.displayID) })
+        return windowTargets(ordered, displayBounds: displayBounds)
     }
 
     /// WindowServer supplies front-to-back order and can list visible surfaces
     /// that ScreenCaptureKit does not offer as independent windows. Sharing state
     /// alone does not tell us whether the frozen display includes their pixels.
-    static func windowTargets(_ ordered: [[String: Any]], displayBounds: [CGRect],
+    nonisolated static func windowTargets(_ ordered: [[String: Any]], displayBounds: [CGRect],
                               ownPID: pid_t = ProcessInfo.processInfo.processIdentifier) -> [CaptureWindow] {
-        ordered.compactMap { info in
+        var above: [CGRect] = []
+        return ordered.compactMap { info in
             guard let id = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value, id != kCGNullWindowID,
                   let owner = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, owner != ownPID,
                   let layer = info[kCGWindowLayer as String] as? Int,
                   let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
                   (info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue != false,
                   let values = info[kCGWindowBounds as String] as? [String: Any],
-                  let frame = CGRect(dictionaryRepresentation: values as CFDictionary) else { return nil }
+                  let frame = CGRect(dictionaryRepresentation: values as CFDictionary), alpha > 0,
+                  displayBounds.contains(where: { !$0.intersection(frame).isEmpty }) else { return nil }
             let appName = info[kCGWindowOwnerName as String] as? String ?? ""
+            // WindowServer lists the pointer even when capture excludes it. Dock's
+            // transparent full-display layer also reports alpha one. Neither
+            // covers the target. Keep smaller, non-selectable occluders.
+            let pointer = (appName == "Window Server" || appName == "WindowServer") &&
+                layer == Int(CGWindowLevelForKey(.cursorWindow))
+            let dockBackdrop = appName == "Dock" && layer == Int(CGWindowLevelForKey(.dockWindow)) &&
+                displayBounds.contains(frame)
+            defer { if !pointer && !dockBackdrop { above.append(frame) } }
             let title = info[kCGWindowName as String] as? String ?? ""
             guard isCapturableWindow(frame: frame, layer: layer, alpha: alpha, ownerName: appName,
                                      title: title, displayBounds: displayBounds) else { return nil }
-            return CaptureWindow(id: id, frame: frame, owner: owner, appName: appName, layer: layer)
+            return CaptureWindow(id: id, frame: frame, owner: owner, appName: appName, layer: layer,
+                                 obscured: above.contains { !$0.intersection(frame).isEmpty })
         }
     }
 
-    private static let excludedOwners: Set<String> = [
+    nonisolated private static let excludedOwners: Set<String> = [
         "Window Server", "WindowServer", "ScreenSaverEngine", "Wallpaper", "WallpaperAgent", "WallpaperImageExtension"
     ]
-    private static let desktopShellOwners: Set<String> = ["WindowManager", "SystemUIServer", "Spotlight"]
+    nonisolated private static let desktopShellOwners: Set<String> = ["WindowManager", "SystemUIServer", "Spotlight"]
 
-    private static func isCapturableWindow(frame: CGRect, layer: Int, alpha: Double, ownerName: String,
+    nonisolated private static func isCapturableWindow(frame: CGRect, layer: Int, alpha: Double, ownerName: String,
                                            title: String, displayBounds: [CGRect]) -> Bool {
         let normal = Int(CGWindowLevelForKey(.normalWindow))
         guard layer >= normal,
@@ -625,5 +735,5 @@ enum ScreenCapture {
         return (context.makeImage() ?? crop, scale)
     }
 
-    private static func area(_ rect: CGRect) -> CGFloat { rect.isNull ? 0 : rect.width * rect.height }
+    nonisolated private static func area(_ rect: CGRect) -> CGFloat { rect.isNull ? 0 : rect.width * rect.height }
 }

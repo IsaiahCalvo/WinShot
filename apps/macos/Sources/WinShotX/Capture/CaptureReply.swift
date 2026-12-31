@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// ScreenCaptureKit may deliver a reply after a timeout or a cancelled command.
 @MainActor
@@ -38,5 +39,39 @@ final class CaptureReply<Value> {
         timer?.cancel()
         timer = nil
         pending?.resume(with: result)
+    }
+}
+
+/// Stream teardown and writer finalization must run even when the caller is
+/// cancelled. The deadline runs independently of the capture and writer queues.
+final class BoundedCompletion: Sendable {
+    private let pending: OSAllocatedUnfairLock<CheckedContinuation<Void, Error>?>
+
+    private init(_ continuation: CheckedContinuation<Void, Error>) {
+        pending = OSAllocatedUnfairLock(initialState: continuation)
+    }
+
+    @discardableResult
+    func finish(_ error: Error? = nil) -> Bool {
+        let continuation = pending.withLock { value in
+            defer { value = nil }
+            return value
+        }
+        guard let continuation else { return false }
+        if let error { continuation.resume(throwing: error) }
+        else { continuation.resume() }
+        return true
+    }
+
+    static func wait(_ operation: String, timeout: DispatchTimeInterval = .seconds(5),
+                     onTimeout: @escaping @Sendable () -> Void = {},
+                     start: (BoundedCompletion) -> Void) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            let reply = BoundedCompletion(continuation)
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                if reply.finish(WinShotError.message("\(operation) timed out. Please try again.")) { onTimeout() }
+            }
+            start(reply)
+        }
     }
 }

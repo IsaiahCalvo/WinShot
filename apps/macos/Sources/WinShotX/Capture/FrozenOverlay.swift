@@ -101,8 +101,6 @@ final class FrozenOverlay {
         var updates: [Task<Void, Never>] = []
         defer { updates.forEach { $0.cancel() } }
         let picks = RegionPicks()
-        // An alpha-zero panel can pass the first click through to a live prompt.
-        let fade = WinShotMotion.enabled && !windows.contains(where: \.prefersWholeWindow)
         return await session.run {
             let panels = displays.map { display in
                 let panel = OverlayPanel.make(covering: display.screen.frame, windows: windows)
@@ -125,7 +123,7 @@ final class FrozenOverlay {
                     self?.wantsCMYK = cmyk
                 }
                 panel.contentView = view
-                panel.alphaValue = fade ? 0 : 1
+                panel.alphaValue = 1
                 panel.orderFrontRegardless()
                 if liveColor, let refresh {
                     updates.append(Task { [weak view, id = display.id] in
@@ -150,17 +148,9 @@ final class FrozenOverlay {
             target?.makeKeyAndOrderFront(nil)
             if let view = target?.contentView { target?.makeFirstResponder(view) }
             (target?.contentView as? SelectorView)?.updatePointer()
-            if fade {
-                session.fadeIn(panels, screen: target?.screen) {
-                    let pointer = NSEvent.mouseLocation
-                    let panel = panels.first { $0.frame.contains(pointer) }
-                    (panel?.contentView as? SelectorView)?.updateCursor(force: true)
-                }
-            } else {
-                panels.forEach { $0.displayIfNeeded() }
-                CATransaction.flush()
-                (target?.contentView as? SelectorView)?.updateCursor(force: true)
-            }
+            panels.forEach { $0.displayIfNeeded() }
+            CATransaction.flush()
+            (target?.contentView as? SelectorView)?.updateCursor(force: true)
             for view in views.allObjects {
                 if view.installPromptActions() { session.allowInactiveSelection() }
                 view.startChrome()
@@ -402,6 +392,8 @@ class SelectorView: NSView, FrameReleasing {
         promptTracking = nil
         image = nil
         backdrop?.setImage(nil)
+        layer?.contents = nil
+        chrome.selector = nil
         chrome.layer?.contents = nil
         if let appliedCursor, NSCursor.current === appliedCursor { NSCursor.arrow.set() }
         appliedCursor = nil

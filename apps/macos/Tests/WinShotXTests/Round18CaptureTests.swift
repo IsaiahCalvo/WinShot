@@ -68,13 +68,14 @@ final class Round18CaptureTests: Round18LiveCase {
             let live = try await ScreenCapture.shareable()
             let shown = try XCTUnwrap(live.windows.first { $0.windowID == desktop.ids[0] })
             let now = try await ScreenCapture.snapshot(SCContentFilter(desktopIndependentWindow: shown))
-            XCTAssertTrue(matches(now, now.width / 2, now.height / 2, 0, 0, 255))
+            let (r, g, b) = try markerRGB(blue, on: screen)
+            XCTAssertTrue(matches(now, now.width / 2, now.height / 2, r, g, b, tolerance: 4))
             try drag(view, selection)
             try await finishCommand(app)
             let image = try XCTUnwrap(Images.clipboard(from: board))
             XCTAssertEqual(image.width, Int(selection.width * screen.backingScaleFactor))
             XCTAssertTrue(freeze ? matches(image, image.width / 2, image.height / 2, 255, 0, 0)
-                                 : matches(image, image.width / 2, image.height / 2, 0, 0, 255),
+                                 : matches(image, image.width / 2, image.height / 2, r, g, b, tolerance: 4),
                           "freeze=\(freeze) \(String(describing: ScreenColor.sample(image, x: 5, y: 5)))")
         }
     }
@@ -129,10 +130,15 @@ final class Round18CaptureTests: Round18LiveCase {
         let index = try XCTUnwrap(displays.firstIndex { $0.displayID == id })
         let (app, board) = liveApp(store)
         app.run(CommandRequest(.display))
-        try await wait("the display chooser") { self.button("Continue") != nil }
-        let chooser = try XCTUnwrap(button("Continue")).0
-        try XCTUnwrap(views(try XCTUnwrap(chooser.contentView), NSPopUpButton.self).first).selectItem(at: index)
-        try await click("Continue")
+        func picker() -> DisplayPickerCardView? {
+            NSApp.windows.first { $0.isVisible && $0.contentView is DisplayPickerCardView }?.contentView as? DisplayPickerCardView
+        }
+        try await wait("the display chooser") { picker() != nil }
+        let chooser = try XCTUnwrap(picker())
+        XCTAssertEqual(chooser.rows.count, displays.count)
+        try XCTUnwrap(chooser.rows.dropFirst(index).first).performClick(nil)
+        XCTAssertTrue(chooser.confirmButton.isEnabled)
+        chooser.confirmButton.performClick(nil)
         try await finishCommand(app)
         let image = try XCTUnwrap(Images.clipboard(from: board))
         let scale = second.backingScaleFactor
@@ -213,7 +219,12 @@ final class Round18CaptureTests: Round18LiveCase {
     func testScreenEyedropperSamplesLivePixelsOnEveryDisplay() async throws {
         try liveSetUp()
         let store = try captureStore()
+        let original = try XCTUnwrap(CGEvent(source: nil)).location
+        defer { CGWarpMouseCursorPosition(original) }
         for screen in NSScreen.screens {
+            // The live sampler refreshes only the display under the hardware pointer.
+            let bounds = CGDisplayBounds(screen.displayID)
+            CGWarpMouseCursorPosition(CGPoint(x: bounds.midX, y: bounds.midY))
             let frame = CGRect(x: screen.frame.midX - 150, y: screen.frame.midY - 120, width: 300, height: 240)
             let desktop = try await foreignWindows([(frame, red)])
             try await Task.sleep(for: .milliseconds(200))
@@ -227,12 +238,14 @@ final class Round18CaptureTests: Round18LiveCase {
             try mouse(.mouseMoved, view, point)
             try await Task.sleep(for: .milliseconds(300))
             try mouse(.leftMouseDown, view, point)
+            try mouse(.leftMouseUp, view, point)
             try await finishCommand(app)
             let hex = try XCTUnwrap(board.string(forType: .string))
             let value = try XCTUnwrap(Int(hex.dropFirst(), radix: 16))
-            XCTAssertLessThan(value >> 16, 60, "\(hex) on \(screen.frame)")
-            XCTAssertLessThan((value >> 8) & 0xff, 60, "\(hex) on \(screen.frame)")
-            XCTAssertGreaterThan(value & 0xff, 195, "\(hex) on \(screen.frame)")
+            let (r, g, b) = try markerRGB(blue, on: screen)
+            XCTAssertEqual(value >> 16, r, accuracy: 4, "\(hex) on \(screen.frame)")
+            XCTAssertEqual((value >> 8) & 0xff, g, accuracy: 4, "\(hex) on \(screen.frame)")
+            XCTAssertEqual(value & 0xff, b, accuracy: 4, "\(hex) on \(screen.frame)")
             try desktop.paint(0, red)
         }
     }

@@ -293,6 +293,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
 
     private func connect(to filter: SCContentFilter, rect: CGRect) throws {
         let config = SCStreamConfiguration()
+        config.colorSpaceName = CGColorSpace.sRGB
         config.sourceRect = AspectPreset.crop(rect, ratio: options.ratio)
         config.width = Int(renderBounds.width)
         config.height = Int(renderBounds.height)
@@ -356,7 +357,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     func start() async throws {
         try startWriting()
         do {
-            try await CaptureReply<Void>.wait { reply in
+            try await CaptureReply<Void>.wait(for: .seconds(5)) { reply in
                 stream.startCapture { error in reply(CaptureReply.value((), error)) }
             }
             try Task.checkCancellation()
@@ -806,8 +807,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
 
     @MainActor
     private static func stopCapture(_ stream: SCStream) async {
-        _ = try? await CaptureReply<Void>.wait { reply in
-            stream.stopCapture { error in reply(CaptureReply.value((), error)) }
+        try? await BoundedCompletion.wait("Stopping recording") { done in
+            stream.stopCapture { error in done.finish(error) }
         }
     }
 
@@ -834,7 +835,12 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
     }
 
     func finishWriting(discard: Bool = false) async throws {
-        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+        try await BoundedCompletion.wait("Finishing recording", timeout: .seconds(15), onTimeout: { [weak self] in
+            self?.queue.async { [weak self] in
+                guard let self, self.writer.status == .writing else { return }
+                self.writer.cancelWriting()
+            }
+        }) { done in
             queue.async {
                 self.releaseFrameResources()
                 self.lastVideoBuffer = nil
@@ -846,7 +852,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         }
     }
 
-    private func finishInputs(discard: Bool, deadline: DispatchTime, done: CheckedContinuation<Void, Error>) {
+    private func finishInputs(discard: Bool, deadline: DispatchTime, done: BoundedCompletion) {
         if !discard, lastVideo != nil, writer.status == .writing, failure == nil,
            !drainAudio(final: true) {
             if DispatchTime.now() < deadline {
@@ -860,16 +866,16 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptur
         if discard || lastVideo == nil || failure != nil || writer.status != .writing {
             if writer.status == .writing { writer.cancelWriting() }
             try? FileManager.default.removeItem(at: url)
-            if discard { done.resume() }
-            else { done.resume(throwing: failure ?? writer.error ?? WinShotError.message("No video frames were recorded.")) }
+            if discard { done.finish() }
+            else { done.finish(failure ?? writer.error ?? WinShotError.message("No video frames were recorded.")) }
             return
         }
         audio?.markAsFinished()
         writer.finishWriting {
-            if self.writer.status == .completed { done.resume() }
+            if self.writer.status == .completed { done.finish() }
             else {
                 try? FileManager.default.removeItem(at: self.url)
-                done.resume(throwing: self.writer.error ?? WinShotError.message("Could not finish the recording."))
+                done.finish(self.writer.error ?? WinShotError.message("Could not finish the recording."))
             }
         }
     }

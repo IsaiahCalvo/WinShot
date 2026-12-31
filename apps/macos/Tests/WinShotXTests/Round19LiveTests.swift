@@ -464,7 +464,8 @@ final class Round19LiveTests: Round18LiveCase {
         app.run(CommandRequest(.previous))
         try await finishCommand(app)
         let second = try XCTUnwrap(Images.clipboard(from: board))
-        XCTAssertTrue(matches(second, second.width / 2, second.height / 2, 0, 0, 255))
+        let (r, g, b) = try markerRGB(r19Blue, on: screen)
+        XCTAssertTrue(matches(second, second.width / 2, second.height / 2, r, g, b, tolerance: 4))
 
         // 3. Display hot-plug/parameter change cancels open selector and next capture returns fresh green.
         app.run(CommandRequest(.region))

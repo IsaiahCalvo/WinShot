@@ -376,7 +376,9 @@ enum MediaTools {
                     try await Task.sleep(for: .milliseconds(1))
                 }
             }
-            await writer.finishWriting()
+            try await BoundedCompletion.wait("Finishing export", timeout: .seconds(30)) { done in
+                writer.finishWriting { done.finish() }
+            }
             guard writer.status == .completed else { throw writer.error ?? WinShotError.message("Could not finish the export.") }
             await progress?(1)
         } catch {

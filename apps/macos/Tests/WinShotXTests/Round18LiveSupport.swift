@@ -135,6 +135,16 @@ class Round18LiveCase: XCTestCase {
         window.display()
     }
 
+    // Saturated sRGB colors can fall outside the display gamut. Compute the
+    // expected round trip through the monitor profile without sampling the capture.
+    @MainActor
+    func markerRGB(_ color: NSColor, on screen: NSScreen) throws -> (Int, Int, Int) {
+        let profile = try XCTUnwrap(screen.colorSpace)
+        let rgb = try XCTUnwrap(color.usingColorSpace(profile)?.usingColorSpace(.sRGB))
+        func byte(_ component: CGFloat) -> Int { Int((component * 255).rounded()) }
+        return (byte(rgb.redComponent), byte(rgb.greenComponent), byte(rgb.blueComponent))
+    }
+
     /// Display color management can move a channel by a few levels.
     func matches(_ image: CGImage, _ x: Int, _ y: Int, _ red: Int, _ green: Int, _ blue: Int,
                  tolerance: Int = 60) -> Bool {
@@ -234,6 +244,7 @@ class Round18LiveCase: XCTestCase {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         var windows: [NSWindow] = []
+        var popover: NSPopover?
         func color(_ v: [CGFloat]) -> NSColor { NSColor(srgbRed: v[0], green: v[1], blue: v[2], alpha: 1) }
         for spec in CommandLine.arguments.dropFirst() {
             let v = spec.split(separator: ",").map { CGFloat(Double($0)!) }
@@ -270,6 +281,41 @@ class Round18LiveCase: XCTestCase {
                     let w = windows[Int(parts[1])!], root = w.contentView!
                     switch parts[0] {
                     case "color": w.backgroundColor = color(parts[2].split(separator: " ").map { CGFloat(Double($0)!) })
+                    case "surface":
+                        app.activate(ignoringOtherApps: true)
+                        w.makeKeyAndOrderFront(nil)
+                        let marker = NSView(frame: NSRect(x: 0, y: 0, width: 180, height: 100))
+                        marker.wantsLayer = true
+                        marker.layer?.backgroundColor = NSColor(srgbRed: 0, green: 1, blue: 0, alpha: 1).cgColor
+                        switch parts[2] {
+                        case "menu":
+                            let menu = NSMenu()
+                            let item = NSMenuItem()
+                            item.view = marker
+                            menu.addItem(item)
+                            reply("ok")
+                            menu.popUp(positioning: nil, at: NSPoint(x: 80, y: 200), in: root)
+                            return
+                        case "popover":
+                            let pop = NSPopover()
+                            pop.animates = false
+                            let vc = NSViewController()
+                            vc.view = marker
+                            pop.contentViewController = vc
+                            popover = pop
+                            pop.show(relativeTo: NSRect(x: 120, y: 100, width: 8, height: 8), of: root, preferredEdge: .maxY)
+                        default:
+                            let panel = NSPanel(contentRect: marker.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+                            panel.contentView = marker
+                            panel.hidesOnDeactivate = false
+                            windows.append(panel)
+                            if parts[2] == "sheet" { w.beginSheet(panel) }
+                            else {
+                                panel.level = parts[2] == "floating" ? .floating : .screenSaver
+                                panel.setFrameOrigin(w.frame.origin.applying(CGAffineTransform(translationX: 60, y: 80)))
+                                panel.orderFrontRegardless()
+                            }
+                        }
                     case "rect":
                         // x y width height in top-left points, then red green blue.
                         let v = parts[2].split(separator: " ").map { CGFloat(Double($0)!) }
@@ -393,6 +439,7 @@ struct ForeignWindows {
         try send("rect \(index) " + values.map { String(Double($0)) }.joined(separator: " "))
     }
 
+    func showSurface(_ name: String) throws { try send("surface 0 " + name) }
     func text(_ index: Int, _ string: String) throws { try send("text \(index) \(string)") }
     func pane(_ index: Int, to offset: Int) throws { try send("pane \(index) \(offset)") }
     func scroll(_ index: Int, to offset: Int) throws { try send("scroll \(index) \(offset)") }

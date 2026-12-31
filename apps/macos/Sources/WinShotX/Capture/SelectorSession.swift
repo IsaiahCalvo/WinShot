@@ -173,6 +173,28 @@ extension NSWindow {
     }
 }
 
+/// AppKit also owns the menu bar status item and invisible helper panels.
+/// Keep unfamiliar visible windows (including system sheets) on the safe path.
+@MainActor
+enum CaptureWindows {
+    static func visible(on frame: CGRect? = nil) -> Bool {
+        NSApp?.windows.contains { blocks($0, on: frame) } == true
+    }
+
+    static func blocks(_ window: NSWindow, on frame: CGRect? = nil) -> Bool {
+        guard window.isVisible, !window.isMiniaturized, window.alphaValue > 0,
+              window.frame.width > 1, window.frame.height > 1,
+              frame.map({ !$0.intersection(window.frame).isEmpty }) ?? true else { return false }
+        // RecordingPanel includes pins and scroll previews. MotionWindow includes
+        // the editor, History and Settings. Nonactivating panels can still draw.
+        if window is RecordingPanel || window is ScrollHUDPanel || window is MotionWindow ||
+            window is OverlayPanel || window is QuickAccessPanel { return true }
+        let name = window.className
+        return name != "NSStatusBarWindow" && name != "NSStatusItemWindow" &&
+            name != "_NSStatusBarWindow" && name != "_NSStatusItemWindow"
+    }
+}
+
 /// AppKit can return from a launch or a close before freeing its draw buffers.
 @MainActor
 enum IdleMemory {
@@ -183,7 +205,7 @@ enum IdleMemory {
         settle = Task {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             settle = nil
-            guard NSApp?.windows.contains(where: \.isVisible) != true else { return }
+            guard !CaptureWindows.visible() else { return }
             _ = malloc_zone_pressure_relief(nil, 0)
         }
     }

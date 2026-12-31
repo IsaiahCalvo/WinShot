@@ -180,17 +180,19 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
               suggestedFilename: String? = nil,
               mediaDuration: TimeInterval? = nil,
               mediaFileSize: Int64? = nil,
-              inHistory: Bool = true, landingScreen: CGRect? = nil) {
+              inHistory: Bool = true, landingScreen: CGRect? = nil, pending: CaptureBacking? = nil) {
         let reopen: (() -> Bool)?
-        let backing = CaptureBacking()
+        let backing = pending ?? CaptureBacking()
         backing.mediaURL = mediaURL
         backing.savedURL = fileURL
         let dragName = suggestedFilename
             ?? mediaURL?.lastPathComponent
             ?? fileURL?.lastPathComponent
             ?? "WinShot Capture.png"
-        if present, mediaURL == nil, let file = restoreImage ?? (try? WinShotApp.spoolLastCapture(FastPNGEncoder.capturePNG(image))) {
-            backing.file = file
+        if present, mediaURL == nil {
+            if pending == nil {
+                backing.file = restoreImage ?? (try? WinShotApp.spoolLastCapture(FastPNGEncoder.capturePNG(image)))
+            }
             reopen = { [weak self] in
                 guard let self, let file = backing.file, let source = try? WinShotApp.readCapture(file) else { return false }
                 show(source, preferences: preferences, light: light, mediaURL: backing.mediaURL, exportFolder: exportFolder,
@@ -211,7 +213,15 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
                  mediaDuration: mediaDuration, mediaFileSize: mediaFileSize, inHistory: inHistory, backing: backing, landingScreen: landingScreen)
     }
 
-    private final class CaptureBacking {
+    final class CaptureBacking {
+        var replaced = false
+
+        func complete(file: FileHandle?, savedURL: URL?) {
+            guard !replaced else { return }
+            self.file = file
+            if self.savedURL == nil { self.savedURL = savedURL }
+        }
+
         var file: FileHandle?
         var mediaURL: URL?
         var savedURL: URL?
@@ -260,7 +270,8 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
         imageView.onImageChanged = { image in
             backing.clearTemporaryFile()
             backing.savedURL = nil
-            if backing.file != nil {
+            backing.replaced = true
+            if mediaURL == nil, present {
                 backing.file = try? WinShotApp.spoolLastCapture(FastPNGEncoder.capturePNG(image))
             }
         }
@@ -810,6 +821,8 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
         panel.opacityMotion.cancel()
         endHover(panel)
         panel.card?.stopInteraction()
+        // The exit animation only needs the small preview.
+        panel.card?.subviews.compactMap { $0 as? PromiseThumbnail }.forEach { $0.releaseSource() }
         updateAllStackMenus()
         if reflow { positionCards() }
         guard animated, panel.isVisible, !card.screen.isEmpty, WinShotMotion.captureFeedbackEnabled else {
@@ -980,7 +993,7 @@ final class QuickAccess: NSObject, NSWindowDelegate, NSMenuDelegate {
 
 }
 
-private final class QuickAccessPanel: NSPanel {
+final class QuickAccessPanel: NSPanel {
     let travel = WinShotMotion.Tween()
     let opacityMotion = WinShotMotion.Tween()
     private var destination: CGPoint?
@@ -1583,6 +1596,8 @@ final class PromiseThumbnail: NSImageView, NSDraggingSource {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func releaseSource() { source = nil }
 
     func releaseImage() {
         image = nil

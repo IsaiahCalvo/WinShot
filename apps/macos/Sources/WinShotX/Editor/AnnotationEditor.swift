@@ -178,7 +178,7 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
          inverseArrow: Bool = false, smoothPencil: Bool = true, snaps: Bool = true,
          dockLeft: Bool? = nil, zoomMode: EditorCanvas.ZoomMode = .fit, saveFolder: URL? = nil,
          preferences: UserDefaults = .standard, clipboard: NSPasteboard = .general,
-         pin: @escaping (CGImage) -> Void, report: @escaping (Error) -> Void) {
+         deferToolbar: Bool = false, pin: @escaping (CGImage) -> Void, report: @escaping (Error) -> Void) {
         profile?.mark("canvas_begin")
         canvas = EditorCanvas(project: project, inverseArrow: inverseArrow, smoothPencil: smoothPencil)
         projectURL = url
@@ -202,22 +202,39 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
             self?.positionSelectionBar()
         }
         profile?.mark("canvas_ready")
-        profile?.mark("toolbar_begin")
         NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)),
                                                name: NSWindow.willCloseNotification, object: window)
-        installToolbar()
-        profile?.mark("toolbar_end")
+        // AppKit may switch to permanent scrollbars as the window appears.
+        // Keep the image fitted even before the toolbar is installed.
+        let clip = window.scroller.contentView
+        clip.postsBoundsChangedNotifications = true
+        clip.postsFrameChangedNotifications = true
+        for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(viewportChanged(_:)), name: name, object: clip)
+        }
+        // makeWindow already reserves both rows, the footer and the zoom rail.
+        // A caller constructing an offscreen editor still gets all controls synchronously.
+        if !deferToolbar {
+            profile?.mark("toolbar_begin")
+            installToolbar()
+            profile?.mark("toolbar_end")
+        }
         window.contentView?.layoutSubtreeIfNeeded()
         window.scroller.tile()
         viewportSize = window.scroller.contentView.bounds.size
         canvas.fitZoom(mode: zoomMode == .manual ? .fit : zoomMode)
-        canvas.firstDraw = {
+        canvas.firstDraw = { [weak self] in
             profile?.mark("image_drawn")
-            if let profile {
-                DispatchQueue.main.async {
-                    profile.mark("display_turn_end")
-                    profile.finish()
+            DispatchQueue.main.async { [weak self] in
+                if deferToolbar, let self, self.window?.isVisible == true {
+                    profile?.mark("toolbar_begin")
+                    self.installToolbar()
+                    self.canvas.zoomChanged?(self.canvas.zoomScale)
+                    self.window?.contentView?.layoutSubtreeIfNeeded()
+                    profile?.mark("toolbar_end")
                 }
+                profile?.mark("display_turn_end")
+                profile?.finish()
             }
         }
     }
@@ -697,13 +714,6 @@ final class AnnotationEditor: NSWindowController, NSMenuDelegate {
         canvas.canvasSizeChanged = { [weak self] _ in
             self?.updateCanvasSizeReadout()
             self?.updateTools()
-        }
-        if let clip = (window as? EditorWindow)?.scroller.contentView {
-            clip.postsBoundsChangedNotifications = true
-            clip.postsFrameChangedNotifications = true
-            for name in [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification] {
-                NotificationCenter.default.addObserver(self, selector: #selector(viewportChanged(_:)), name: name, object: clip)
-            }
         }
         installSelectionBar(in: root)
         updateCanvasSizeReadout()
