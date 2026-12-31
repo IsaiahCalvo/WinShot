@@ -699,8 +699,9 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                     default: nil
                     }
                     let viewport = rect.offsetBy(dx: display.frame.minX, dy: display.frame.minY)
-                    let point = CGPoint(x: viewport.midX, y: viewport.midY)
-                    guard let target = targets.first(where: { $0.frame.contains(point) }),
+                    // A small overlapping window can cover the center of a
+                    // snapped pane without owning the selected rectangle.
+                    guard let target = targets.first(where: { $0.frame.contains(viewport) }),
                           let window = content.windows.first(where: { $0.windowID == target.id }) else {
                         throw WinShotError.message("Select an area over a visible window to start scrolling capture.")
                     }

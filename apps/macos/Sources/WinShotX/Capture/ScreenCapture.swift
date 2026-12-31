@@ -37,18 +37,18 @@ struct CaptureWindow {
             var value: CFTypeRef?
             return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
         }
+        var overlaps: [[String: Any]] = []
         if scrollPanesOnly {
-            // An app-scoped AX hit always returns its front window at this point.
-            // In particular, two browser windows can have identical bounds.
             let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]]
-            let top = list?.first { item in
+            overlaps = list?.filter { item in
                 guard item[kCGWindowOwnerPID as String] as? pid_t == owner,
                       item[kCGWindowLayer as String] as? Int == 0,
+                      (item[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
                       let bounds = item[kCGWindowBounds as String] as? NSDictionary,
                       let rect = CGRect(dictionaryRepresentation: bounds) else { return false }
                 return rect.contains(point)
-            }
-            guard top?[kCGWindowNumber as String] as? CGWindowID == id else { return [] }
+            } ?? []
+            guard overlaps.contains(where: { $0[kCGWindowNumber as String] as? CGWindowID == id }) else { return [] }
             if enableAccessibility, let bundle = NSRunningApplication(processIdentifier: owner)?.bundleURL,
                FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
                 || appName.contains("Chrome") || appName.contains("Chromium") {
@@ -77,6 +77,41 @@ struct CaptureWindow {
               let first = element else { return [] }
         var actualOwner: pid_t = 0
         guard AXUIElementGetPid(first, &actualOwner) == .success, actualOwner == owner else { return [] }
+        // An application hit test returns the front sibling even when a
+        // different window was selected. Walk only the requested AX subtree.
+        // Do not raise windows or assume AXWindows has WindowServer order.
+        if overlaps.count > 1 {
+            guard let hit = attribute(first, kAXWindowAttribute), CFGetTypeID(hit) == AXUIElementGetTypeID(),
+                  let windows = attribute(application, kAXWindowsAttribute) as? [AXUIElement] else { return [] }
+            let matches = windows.filter { ContinuousClock.now < deadline && bounds($0) == frame }
+            guard ContinuousClock.now < deadline else { return [] }
+            var target = matches.count == 1 ? matches.first : nil
+            // Some browsers report their key window even when another
+            // sibling is in front. Prefer a unique window title if available.
+            if matches.count > 1,
+               let entry = overlaps.first(where: { $0[kCGWindowNumber as String] as? CGWindowID == id }),
+               let title = entry[kCGWindowName as String] as? String, !title.isEmpty,
+               overlaps.filter({ $0[kCGWindowName as String] as? String == title }).count == 1 {
+                let named = matches.filter { attribute($0, kAXTitleAttribute) as? String == title }
+                if named.count == 1 { target = named.first }
+            }
+            if target == nil, matches.count == 2, overlaps.count == 2,
+               matches.contains(where: { CFEqual($0, hit) }) {
+                let front = overlaps[0][kCGWindowNumber as String] as? CGWindowID
+                target = matches.first { CFEqual($0, hit) == (front == id) }
+            }
+            guard let target else { return [] }
+            if !CFEqual(target, hit) {
+                var node = target
+                for _ in 0..<32 where ContinuousClock.now < deadline {
+                    guard let child = children(node).first(where: {
+                        ContinuousClock.now < deadline && bounds($0)?.contains(point) == true
+                    }) else { break }
+                    node = child
+                }
+                element = node
+            }
+        }
         var rects: [CGRect] = [], explicit: [CGRect] = [], inferred: [CGRect] = []
         var wrappers: [AXUIElement] = []
         for _ in 0..<(scrollPanesOnly ? 64 : 24) {

@@ -192,6 +192,26 @@ pub fn measure(
     }
 }
 
+// A blinking cursor or a clock can change a small part of a pinned strip.
+// Require substantial stationary texture before discounting such changes:
+// sparse, moving text on a blank page must still get a vote.
+fn strip_is_static(a: &[Row], b: &[Row], lane: usize) -> bool {
+    let mut stable = 0;
+    let mut changed = 0;
+    for (x, y) in a.iter().zip(b) {
+        let (x, y) = (x[lane], y[lane]);
+        if x.hash == y.hash {
+            stable += usize::from(x.energy > ENERGY_FLOOR);
+        } else if !similar(x, y) || (x.energy - y.energy).abs() > 5. {
+            changed += 1;
+            if changed > a.len() / 16 {
+                return false;
+            }
+        }
+    }
+    changed < 3 || (stable >= 16 && stable > 3 * changed)
+}
+
 fn side_margin(cross: usize) -> usize {
     (cross / 20).max(50).min(cross / 3)
 }
@@ -428,6 +448,9 @@ fn exact_delta(prior: &[Row], frame: &[Row], canvas: &[Row], at: usize) -> Optio
     let mut anchors = HashMap::with_capacity_and_hasher(n, foldhash::fast::RandomState::default());
     let mut lanes = vec![0u8; 2 * n];
     for lane in 0..LANES {
+        if strip_is_static(prior, frame, lane) {
+            continue;
+        }
         let patch = |rows: &[Row], i: usize| {
             let a = &rows[i][lane];
             let b = &rows[i - 3][lane];
@@ -516,6 +539,9 @@ impl CanvasProfile {
         let mut count = 0;
         let mut strongest = 0;
         for s in 0..LANES {
+            if strip_is_static(prior, incoming, s) {
+                continue;
+            }
             let changed = prior
                 .iter()
                 .zip(incoming)
@@ -540,6 +566,17 @@ impl CanvasProfile {
             MIN_OVERLAP,
             &mut search.candidates,
         );
+        // An animated image may be the most active strip. Retry another
+        // strip before giving up on the whole viewport.
+        if search.candidates.is_empty() && count > 1 {
+            kernel::candidates(
+                canvas,
+                incoming,
+                moving[1],
+                MIN_OVERLAP,
+                &mut search.candidates,
+            );
+        }
         let peaks = &mut search.peaks;
         peaks.clear();
         for &pos in &search.candidates {
@@ -604,20 +641,36 @@ impl Tile {
     }
 }
 
-fn solid(row: &Row) -> bool {
-    row.iter()
-        .all(|x| x.texture < 1. && (x.mean - row[0].mean).abs() < 2.)
+fn solid_body(row: &Row, pinned: u8) -> bool {
+    let mut strips = row
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| pinned & (1 << i) == 0)
+        .map(|(_, s)| s);
+    let Some(first) = strips.next() else {
+        return false;
+    };
+    first.texture < 1. && strips.all(|x| x.texture < 1. && (x.mean - first.mean).abs() < 2.)
 }
 
-// A blank trailing block alone is often a margin. Treat it as pending only
-// when previously blank lines gained ink as they moved into the viewport.
-fn blank_tail(rows: &[Row]) -> bool {
+fn solid(row: &Row) -> bool {
+    solid_body(row, 0)
+}
+
+// Ignore the fixed composer and sidebars when checking for unloaded rows.
+fn blank_tail(rows: &[Row], pinned: u8, footer: usize) -> bool {
     let n = rows.len();
     let mut run = 0;
-    for row in rows[n * 2 / 3..].iter().rev() {
-        if solid(row) {
+    // The detector can include a blank placeholder above the composer in
+    // the fixed band. Stop at the first textured line of that band.
+    let footer = rows[n - footer..]
+        .iter()
+        .position(|row| !solid_body(row, pinned))
+        .map_or(0, |i| footer - i);
+    for row in rows[n / 2..n - footer].iter().rev() {
+        if solid_body(row, pinned) {
             run += 1;
-            if run >= n / 9 {
+            if run >= n / 10 {
                 return true;
             }
         } else {
@@ -643,6 +696,95 @@ fn frozen_rail(prior: &[Row], next: &[Row]) -> bool {
     })
 }
 
+// Keep a stationary list once. Extend only a proven flat background,
+// never the labels or icons. Require a persistent divider so a blank
+// margin beside the rail cannot erase a later, wider paragraph.
+struct Rail {
+    axis: Axis,
+    rect: Rect,
+    image: Image,
+    background: [u8; 4],
+}
+
+impl Rail {
+    fn detect(axis: Axis, old: View<'_>, new: View<'_>) -> Result<Vec<Self>> {
+        let (length, cross) = axis.dimensions(old);
+        let mut rails = Vec::new();
+        for right in [false, true] {
+            let index = |d| if right { cross - 1 - d } else { d };
+            let background = axis.pixel(old, 0, index(0));
+            let mut texture = 0;
+            let mut width = 0;
+            let step = (length / 128).max(1);
+            let samples = length.div_ceil(step);
+            'columns: for d in 0..cross / 2 {
+                let x = index(d);
+                let mut ink = 0;
+                let mut divider = 0;
+                for y in (0..length).step_by(step) {
+                    let p = axis.pixel(old, y, x);
+                    if p != axis.pixel(new, y, x) {
+                        break 'columns;
+                    }
+                    ink += usize::from(p != background);
+                    divider += usize::from(
+                        p == background
+                            && axis.pixel(old, y, index(d + 1)) != background
+                            && axis.pixel(new, y, index(d + 1)) != background,
+                    );
+                }
+                if ink > samples / 20 {
+                    texture += 1;
+                }
+                if d >= 32 && texture >= 12 && divider * 10 >= samples * 9 {
+                    width = d + 1;
+                    break;
+                }
+            }
+            if width == 0 {
+                continue;
+            }
+            let start = if right { cross - width } else { 0 };
+            let across = if axis == Axis::Vertical {
+                Axis::Horizontal
+            } else {
+                Axis::Vertical
+            };
+            let rect = across.rect(old, start, width);
+            let view = old.subview(rect)?;
+            if !same_pixels(view, new.subview(rect)?) {
+                continue;
+            }
+            rails.push(Self {
+                axis,
+                rect,
+                image: old.crop(rect)?,
+                background,
+            });
+        }
+        Ok(rails)
+    }
+
+    fn unchanged(&self, frame: View<'_>) -> bool {
+        let Ok(current) = frame.subview(self.rect) else {
+            return false;
+        };
+        let original = self.image.view();
+        (0..current.height()).all(|y| current.row(y) == original.row(y))
+    }
+
+    fn paint(self, output: &mut Image) {
+        let mut area = self.rect;
+        if self.axis == Axis::Horizontal {
+            area.width = output.view().bounds().width;
+        } else {
+            area.height = output.view().bounds().height;
+        }
+        output.fill(area, self.background);
+        output.blit(self.image.view(), self.rect.x, self.rect.y);
+    }
+}
+
 // A short outward move followed by a multi-frame return to the exact
 // previous boundary can be rubber-banding. Never trim ordinary revisits.
 struct Excursion {
@@ -653,9 +795,12 @@ struct Excursion {
 pub struct Session {
     excursion: Option<Excursion>,
     last_growth: usize,
+    last_step: i32,
     retracted: i32,
     pending_tail: bool,
     fixed_rail: bool,
+    pinned: u8,
+    rails: Vec<Rail>,
     axis: Axis,
     budget: usize,
     bounds: Rect,
@@ -699,9 +844,12 @@ impl Session {
         Ok(Self {
             excursion: None,
             last_growth: 0,
+            last_step: 0,
             retracted: 0,
             pending_tail: false,
             fixed_rail: false,
+            pinned: 0,
+            rails: Vec::new(),
             canvas: CanvasProfile {
                 rows: last.clone(),
                 start: 0,
@@ -779,6 +927,86 @@ impl Session {
         Ok(())
     }
 
+    // A line number or timestamp can fall between every sampled column.
+    // On rival peaks or indistinguishable samples, inspect the viewport
+    // directly from the tiles. A steady step needs fewer unique witnesses,
+    // but velocity alone must never choose a period.
+    fn resolve_repetition(&self, frame: View<'_>, at: usize, at_rest: bool) -> Option<i32> {
+        use std::hash::BuildHasher;
+        let (n, cross) = self.axis.dimensions(frame);
+        if n < 96 || (!at_rest && self.search.peaks.len() < 2) {
+            return None;
+        }
+        let state = foldhash::fast::RandomState::default();
+        let fingerprint = |v: View<'_>, y| match self.axis {
+            Axis::Vertical => state.hash_one(v.row(y)),
+            Axis::Horizontal => (0..cross).fold(0u64, |hash, x| {
+                (hash ^ u64::from(u32::from_le_bytes(v.pixel(y, x)))).wrapping_mul(PRIME)
+            }),
+        };
+        let mut old = Vec::with_capacity(n);
+        let mut skip = at;
+        for tile in &self.tiles {
+            let v = tile.view();
+            let len = self.axis.dimensions(v).0;
+            if skip < len {
+                old.extend((skip..len.min(skip + n - old.len())).map(|y| fingerprint(v, y)));
+                if old.len() == n {
+                    break;
+                }
+            }
+            skip = skip.saturating_sub(len);
+        }
+        let new: Vec<_> = (0..n).map(|y| fingerprint(frame, y)).collect();
+        let unique = |rows: &[u64]| {
+            let mut positions = HashMap::with_capacity_and_hasher(n, state.clone());
+            for (i, &key) in rows.iter().enumerate() {
+                positions
+                    .entry(key)
+                    .and_modify(|v| *v = usize::MAX)
+                    .or_insert(i);
+            }
+            positions
+        };
+        let prior = unique(&old);
+        let mut votes = vec![0; 2 * n];
+        for (key, i) in unique(&new) {
+            if let Some(&j) = prior.get(&key) {
+                if i != usize::MAX && j != usize::MAX && i != j {
+                    votes[n + j - i] += 1;
+                }
+            }
+        }
+        let (peak, &count) = votes.iter().enumerate().max_by_key(|&(_, count)| count)?;
+        let delta = peak as i32 - n as i32;
+        let overlap = n - peak.abs_diff(n);
+        if count < if delta == self.last_step { 6 } else { 12 }
+            || votes.iter().sum::<usize>() > count + count / 4
+            || overlap < n / 3
+            || (!at_rest
+                && !self
+                    .search
+                    .peaks
+                    .iter()
+                    .any(|&(p, _)| p == at as i32 + delta))
+        {
+            return None;
+        }
+        let equal = old[peak.saturating_sub(n)..]
+            .iter()
+            .zip(&new[n.saturating_sub(peak)..])
+            .filter(|(a, b)| a == b)
+            .count();
+        // When samples suggest a pause, require exact agreement to the
+        // last pixel across the whole overlap, including the gutter.
+        (if at_rest {
+            equal == overlap
+        } else {
+            equal * 100 >= overlap * 95
+        })
+        .then_some(self.offset + delta)
+    }
+
     fn feed_frame(&mut self, frame: View<'_>) -> Result<Match> {
         if frame.bounds() != self.bounds {
             return Err(Error::InvalidInput);
@@ -786,24 +1014,35 @@ impl Session {
         let (length, cross) = self.axis.dimensions(frame);
         profile(frame, self.axis, &mut self.incoming);
         let incoming = &self.incoming;
-        if self
+        self.search.peaks.clear();
+        let at = (self.offset - self.low) as usize;
+        let sampled_pause = self
             .last
             .iter()
             .zip(incoming)
-            .all(|(a, b)| a.iter().zip(b).all(|(x, y)| x.hash == y.hash))
-        {
-            if (self.low == self.high && !same_pixels(frame, self.tiles[0].view()))
-                || repeated_view(frame, self.axis, self.bands)
-            {
+            .all(|(a, b)| a.iter().zip(b).all(|(x, y)| x.hash == y.hash));
+        let mut dense = None;
+        if sampled_pause {
+            if repeated_view(frame, self.axis, self.bands) {
                 return Err(Error::Ambiguous);
             }
-            return Ok(Match::default());
+            if self.low == self.high && same_pixels(frame, self.tiles[0].view()) {
+                return Ok(Match::default());
+            }
+            dense = self.resolve_repetition(frame, at, true);
+            if dense.is_none() {
+                return if self.low == self.high {
+                    Err(Error::Ambiguous)
+                } else {
+                    Ok(Match::default())
+                };
+            }
         }
 
         // An Electron overlay can alter a few pixels after the final wheel
         // event. Only ignore sparse changes after proven movement, and require
         // substantial unchanged texture, so a blank page is never a match.
-        if self.low != self.high {
+        if !sampled_pause && self.low != self.high {
             let mut differences = 0;
             let mut stable = 0;
             let allowance = (length * LANES / 100).max(2);
@@ -828,7 +1067,10 @@ impl Session {
             }
         }
 
-        if self.pending_tail && self.offset == self.high && !blank_tail(incoming) {
+        if self.pending_tail
+            && self.offset == self.high
+            && !blank_tail(incoming, self.pinned, self.bands.1)
+        {
             // A late render can repair the edge without a wheel event. The
             // opposite half must still be a textured, pixel-aligned match.
             let stable = self.last[..length / 2].iter().flatten();
@@ -859,13 +1101,16 @@ impl Session {
             Some(pos)
         });
         let canvas = &self.canvas.rows[self.canvas.start..];
-        let at = (self.offset - self.low) as usize;
         let checked = if candidate.is_none_or(|p| p.abs_diff(self.offset) as usize > length / 2) {
             exact_delta(&self.last, incoming, canvas, at).map(|d| self.offset + d)
         } else {
             None
         };
-        let position = checked.or(candidate).ok_or(Error::Ambiguous)?;
+        let position = dense
+            .or(checked)
+            .or(candidate)
+            .or_else(|| self.resolve_repetition(frame, at, false))
+            .ok_or(Error::Ambiguous)?;
         let delta = position - self.offset;
         if delta == 0 {
             return Ok(Match::default());
@@ -934,7 +1179,29 @@ impl Session {
         if growth > 0 {
             let incoming = &self.incoming;
             let overlap = length - growth;
-            self.fixed_rail |= frozen_rail(&self.last, incoming);
+            if detected != (0, 0) && detected.0 + detected.1 + MIN_OVERLAP <= overlap {
+                bands = detected;
+            }
+            if self.low == self.high {
+                for lane in 0..LANES {
+                    if strip_is_static(&self.last, incoming, lane) {
+                        self.pinned |= 1 << lane;
+                    }
+                }
+                if self.pinned.count_ones() as usize == LANES {
+                    self.pinned = 0;
+                }
+                if frozen_rail(&self.last, incoming) {
+                    self.rails = Rail::detect(self.axis, self.tiles[0].view(), frame)?;
+                    self.fixed_rail = self.rails.is_empty();
+                }
+            }
+            // A collapsed sidebar or a later full-width image invalidates
+            // the initial boundary. Keep the observed pixels for review.
+            if self.rails.iter().any(|r| !r.unchanged(frame)) {
+                self.rails.clear();
+                self.fixed_rail = true;
+            }
             let (old, new) = if forward {
                 (&self.last[growth..], &incoming[..overlap])
             } else {
@@ -945,25 +1212,26 @@ impl Session {
                 .zip(new)
                 .rev()
                 .take(length / 2)
-                .filter(|(a, b)| solid(a) && !solid(b))
+                .filter(|(a, b)| solid_body(a, self.pinned) && !solid_body(b, self.pinned))
                 .count()
                 > length / 32;
-            if forward && !blank_tail(incoming) {
+            if forward && !blank_tail(incoming, self.pinned, self.bands.1) {
                 self.pending_tail = false;
             }
             if gained_ink
-                && blank_tail(if forward { incoming } else { &self.last })
+                && blank_tail(
+                    if forward { incoming } else { &self.last },
+                    self.pinned,
+                    bands.1,
+                )
                 && (forward || self.low == self.high)
             {
                 self.pending_tail = true;
             }
-            if detected != (0, 0) && detected.0 + detected.1 + MIN_OVERLAP <= overlap {
-                bands = detected;
-            }
             let band = if forward { bands.1 } else { bands.0 };
             // Stay inside the verified body even on a 24-line overlap. Use
             // the interior for rounded corners and drop shadows on both sides.
-            let guard = (length / 16).min(40).min((overlap - bands.0 - bands.1) / 2);
+            let guard = (length / 16).min(64).min((overlap - bands.0 - bands.1) / 2);
             let mut replace = band + guard;
             // Refresh a trailing placeholder once real pixels enter the
             // overlap. Stop short of the opposite sticky band.
@@ -1020,6 +1288,7 @@ impl Session {
         }
         std::mem::swap(&mut self.last, &mut self.incoming);
         self.bands = bands;
+        self.last_step = delta;
         self.offset = position;
         Ok(Match {
             offset: delta,
@@ -1059,13 +1328,20 @@ impl Session {
                         .expect("vertical tiles contain complete rows"),
                 );
             }
-            return Image::from_bgra(w as u32, (h + extra) as u32, bytes);
+            let mut output = Image::from_bgra(w as u32, (h + extra) as u32, bytes)?;
+            for rail in self.rails {
+                rail.paint(&mut output);
+            }
+            return Ok(output);
         }
         let mut output = Image::new((w + extra) as u32, h as u32)?;
         let mut offset = 0;
         for tile in &self.tiles {
             output.blit(tile.view(), offset, 0);
             offset += tile.rect.width;
+        }
+        for rail in self.rails {
+            rail.paint(&mut output);
         }
         Ok(output)
     }

@@ -474,3 +474,96 @@ fn sparse_caret_and_compositor_dither_do_not_advance_the_canvas() {
     assert_eq!(session.feed(last.view()).unwrap().offset, 0);
     verify(session.finish_complete().unwrap(), &page);
 }
+
+#[test]
+fn fixed_lists_are_kept_once_with_their_own_background() {
+    for axis in [Vertical, Horizontal] {
+        let (w, h) = if axis == Vertical {
+            (640, 960)
+        } else {
+            (960, 640)
+        };
+        let mut page = pattern(w, h, 418);
+        let panel = |x, y, width, height| match axis {
+            Vertical => rect(x, y, width, height),
+            Horizontal => rect(y, x, height, width),
+        };
+        for x in [0, 460] {
+            page.fill(panel(x, 0, 180, 960), [16, 24, 33, 255]);
+            for y in (16..450).step_by(31) {
+                page.fill(panel(x + 10, y, 100 + y % 45, 12), [125, 129, 131, 255]);
+            }
+        }
+        let result = run(axis, &[240, 120, 0, 120, 240, 360, 480], |p, _| {
+            let mut frame = page.view().crop(panel(0, p, 640, 480)).unwrap();
+            for x in [0, 460] {
+                let r = panel(x, 0, 180, 480);
+                frame.blit(page.view().subview(r).unwrap(), r.x, r.y);
+            }
+            frame
+        });
+        verify(result, &page);
+    }
+}
+
+#[test]
+fn repeated_rows_with_unique_pixels_between_sampled_columns() {
+    let mut page = Image::new(2000, 1200).unwrap();
+    let tile = pattern(2000, 40, 17);
+    for y in (0..1200).step_by(40) {
+        page.blit(tile.view(), 0, y);
+    }
+    // Narrow gutter outside the sampled area. Every other pixel repeats.
+    for y in 0..1200 {
+        page.fill(
+            rect(23, y, 2, 1),
+            [(y % 256) as u8, (y / 256) as u8, 99, 255],
+        );
+    }
+    let output = run(
+        Vertical,
+        &[0, 120, 240, 367, 494, 600, 473, 346, 226],
+        |y, _| page.view().crop(rect(0, y, 2000, 600)).unwrap(),
+    );
+    verify(output, &page);
+}
+
+#[test]
+fn steady_past_motion_cannot_resolve_a_later_perfect_repeat() {
+    let mut page = pattern(640, 1400, 19);
+    let tile = pattern(640, 40, 15);
+    for y in (400..1400).step_by(40) {
+        page.blit(tile.view(), 0, y);
+    }
+    let view = |y| page.view().subview(rect(0, y, 640, 480)).unwrap();
+    let mut session = Session::begin(Vertical, view(0), IMAGE_BUDGET).unwrap();
+    for y in [100, 200, 300] {
+        assert_eq!(session.feed(view(y)).unwrap().offset, 100);
+    }
+    assert_eq!(session.feed(view(400)), Err(Error::Ambiguous));
+}
+
+#[test]
+fn retina_window_corners_do_not_repeat_at_interior_seams() {
+    let mut page = pattern(320, 2048, 12);
+    let corners = |image: &mut Image| {
+        let height = image.view().height() as i32;
+        for y in 0..48 {
+            let inset = 48 - ((48 * 48 - (48 - y) * (48 - y)) as f64).sqrt() as i32;
+            for x in [0, 320 - inset] {
+                for row in [y, height - 1 - y] {
+                    image.fill(rect(x, row, inset, 1), [30, 30, 30, 255]);
+                }
+            }
+        }
+    };
+    corners(&mut page);
+    for steps in [[0, 256, 512, 768, 1024], [1024, 768, 512, 256, 0]] {
+        let output = run(Vertical, &steps, |p, _| {
+            let mut frame = page.view().crop(rect(0, p, 320, 1024)).unwrap();
+            corners(&mut frame);
+            frame
+        });
+        verify(output, &page);
+    }
+}

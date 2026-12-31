@@ -3532,6 +3532,9 @@ extension ContractParityTests {
         defer { reloadedWindow.close() }
         reloadedWindow.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        // A command-line XCTest host can become active while its window
+        // stays behind the previous app. Keep both focus checks below.
+        reloadedWindow.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(350))
         let reopenedRoot = try XCTUnwrap(reloadedWindow.contentView)
         func post(_ key: Int) async throws {

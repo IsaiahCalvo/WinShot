@@ -160,6 +160,7 @@ enum ScrollPolling {
     static let noMovementMilliseconds = 470
     static let settleTimeoutMilliseconds = 710
     static let idleMilliseconds = 60
+    static func quietTime(loading: Bool) -> Int { loading ? 220 : 48 }
 
     /// Polls until the frame after a scroll has stopped changing. Nil when the page never settled.
     static func settle(before: CGImage, grab: () async throws -> CGImage, wait: (Int) async throws -> Void,
@@ -573,7 +574,10 @@ final class ScrollingCapture: NSObject {
         let source = ScrollSource(
             image: { try await snapshot.image(latest: true) },
             isVisible: { Self.visibleFrame(of: target, covering: viewport) == frame },
-            pointerInside: { region.contains(NSEvent.mouseLocation) },
+            pointerInside: {
+                guard let pointer = CGEvent(source: nil)?.location else { return false }
+                return Self.canScroll(target, at: pointer, in: viewport, windows: Self.windows())
+            },
             canAutoScroll: {
                 if AXIsProcessTrusted(), CGPreflightPostEventAccess() { return true }
                 Task { await CapturePermissions.offer(.accessibility) }
@@ -582,7 +586,8 @@ final class ScrollingCapture: NSObject {
             post: { vertical, horizontal in
                 if let event = CGEvent(scrollWheelEvent2Source: wheelSource, units: .pixel, wheelCount: horizontal == 0 ? 1 : 2,
                                        wheel1: vertical, wheel2: horizontal, wheel3: 0) {
-                    guard let pointer = CGEvent(source: nil)?.location, viewport.contains(pointer) else { return }
+                    guard let pointer = CGEvent(source: nil)?.location,
+                          Self.canScroll(target, at: pointer, in: viewport, windows: Self.windows()) else { return }
                     event.location = pointer
                     event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(target))
                     event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(target))
@@ -1032,11 +1037,12 @@ final class ScrollingCapture: NSObject {
                 if automatic, live, !backlog, let sent = step {
                     let elapsed = posted.duration(to: now)
                     let quiet = changed.duration(to: now)
-                    if elapsed >= .milliseconds(710) && quiet < .milliseconds(48) {
+                    let settle = Duration.milliseconds(ScrollPolling.quietTime(loading: chosen?.review.contains(.loading) == true))
+                    if elapsed >= .milliseconds(710) && quiet < settle {
                         recover("Page still moving. Scroll manually.")
                         continue
                     }
-                    if (motion != 0 && quiet >= .milliseconds(48)) ||
+                    if (motion != 0 && quiet >= settle) ||
                         (motion == 0 && elapsed >= .milliseconds(230)) {
                         if unresolved {
                             recover(ScrollHintText.text(for: .lost) ?? "", hint: .lost)
@@ -1072,7 +1078,8 @@ final class ScrollingCapture: NSObject {
                         before: before, grab: { try await self.source.image() },
                         wait: { try await Task.sleep(for: .milliseconds($0)) },
                         milliseconds: { Int(epoch.duration(to: clock.now) / .milliseconds(1)) },
-                        quietMilliseconds: source.stream == nil ? 0 : 48) else {
+                        quietMilliseconds: source.stream == nil ? 0 : ScrollPolling.quietTime(
+                            loading: chosen?.review.contains(.loading) == true)) else {
                         recover("Page still moving. Scroll manually.")
                         continue
                     }
@@ -1125,6 +1132,7 @@ final class ScrollingCapture: NSObject {
                     } else { setHint(.alreadyCaptured) }
                 case .stationary:
                     if let replaced = chosen?.replacedRows, replaced > 0 {
+                        changed = clock.now
                         preview.add(image, displacement: 0, replacing: replaced)
                         if !checkContent() && !unresolved && hint != .lost {
                             partial = false
@@ -1179,14 +1187,35 @@ final class ScrollingCapture: NSObject {
     }
 
     private static func visibleFrame(of target: CGWindowID, covering viewport: CGRect) -> CGRect? {
-        visibleFrame(of: target, covering: viewport, in: windows())
+        visibleFrame(of: target, covering: viewport, in: windows(), isolated: true)
+    }
+
+    // A desktop-independent SCWindow can still supply the entire image
+    // through a partial obstruction. Wheel events, however, go to the window
+    // at the pointer. Require a fresh, unobstructed hit before each post.
+    static func canScroll(_ target: CGWindowID, at point: CGPoint, in viewport: CGRect,
+                          windows: [(CGWindowID, CGRect)]) -> Bool {
+        viewport.contains(point) && windows.first { $0.1.contains(point) }?.0 == target
     }
 
     static func visibleFrame(of target: CGWindowID, covering viewport: CGRect,
-                             in frontToBack: [(CGWindowID, CGRect)]) -> CGRect? {
+                             in frontToBack: [(CGWindowID, CGRect)], isolated: Bool = false) -> CGRect? {
+        var exposed = [viewport]
         for (window, frame) in frontToBack {
             if window == target { return frame.contains(viewport) ? frame : nil }
-            if !frame.intersection(viewport).isEmpty { return nil }
+            if !frame.intersects(viewport) { continue }
+            guard isolated else { return nil }
+            exposed = exposed.flatMap { part -> [CGRect] in
+                let cut = part.intersection(frame)
+                if cut.isEmpty { return [part] }
+                return [
+                    part.divided(atDistance: cut.minX - part.minX, from: .minXEdge).slice,
+                    part.divided(atDistance: part.maxX - cut.maxX, from: .maxXEdge).slice,
+                    CGRect(x: cut.minX, y: part.minY, width: cut.width, height: cut.minY - part.minY),
+                    CGRect(x: cut.minX, y: cut.maxY, width: cut.width, height: part.maxY - cut.maxY)
+                ].filter { !$0.isEmpty }
+            }
+            if exposed.isEmpty { return nil }
         }
         return nil
     }
