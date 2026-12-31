@@ -9,14 +9,16 @@ using SD = System.Drawing;
 namespace WinShot.Core;
 
 /// <summary>
-/// Routes image saves by extension: .png/.jpg via GDI+, .webp as lossless VP8L.
+/// Routes image saves by extension: .png via FastPngEncoder, .jpg via GDI+, .webp as lossless VP8L.
 /// Anything unrecognized is written as PNG.
 /// </summary>
 public static class ImageSaver
 {
     private const int JpegQuality = 90;
 
-    public static void Save(SD.Bitmap bmp, string path)
+    public static void Save(SD.Bitmap bmp, string path) => Save(bmp, path, null);
+
+    internal static void Save(SD.Bitmap bmp, string path, SharedPng? png)
     {
         string? dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
@@ -32,19 +34,48 @@ public static class ImageSaver
                 SaveWebp(bmp, path);
                 break;
             default:
-                bmp.Save(path, ImageFormat.Png);
+                SaveFastPng(bmp, path, png);
                 break;
         }
     }
 
-    // Only the latency-sensitive history and drag paths trade compression for speed.
-    internal static void SaveFastPng(SD.Bitmap bitmap, string path)
+    // Only share across clones of one immutable capture. Whichever sink starts
+    // first encodes. A failed file write does not block the other sink.
+    internal sealed class SharedPng
+    {
+        private readonly object _gate = new();
+        private MemoryStream? _bytes;
+
+        internal void Write(SD.Bitmap bitmap, Stream output)
+        {
+            MemoryStream bytes;
+            lock (_gate)
+            {
+                if (_bytes is null)
+                {
+                    var encoded = new MemoryStream();
+                    Encode(bitmap, encoded);
+                    _bytes = encoded;
+                }
+                bytes = _bytes;
+            }
+            output.Write(bytes.GetBuffer(), 0, checked((int)bytes.Length));
+        }
+    }
+
+    internal static void SaveFastPng(SD.Bitmap bitmap, string path, SharedPng? png = null)
+    {
+        using var stream = File.Create(path);
+        if (png is null) Encode(bitmap, stream);
+        else png.Write(bitmap, stream);
+    }
+
+    private static void Encode(SD.Bitmap bitmap, Stream stream)
     {
         var rect = new SD.Rectangle(SD.Point.Empty, bitmap.Size);
         var bits = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try
         {
-            using var stream = File.Create(path);
             FastPngEncoder.Write(bits, stream);
         }
         finally { bitmap.UnlockBits(bits); }

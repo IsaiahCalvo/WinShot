@@ -67,7 +67,7 @@ public:
     Image Screenshot(RECT area,bool downscale,bool cursor=false,const CURSORINFO* sampledCursor=nullptr) const;
 };
 void TestRotation(ID3D11Device* device, ID3D11DeviceContext* context);
-ComPtr<ID3D11Texture2D> CaptureWgc(Display& display, UINT timeout);
+ComPtr<ID3D11Texture2D> CaptureWgc(Display& display, ULONGLONG deadline);
 struct WgcStream;
 std::shared_ptr<WgcStream> OpenWgc(const Display& display);
 bool PollWgc(WgcStream& stream, Display& display);
@@ -141,7 +141,15 @@ void TestMeasurementCopy(HWND owner);
 void TestMeasurementGuides();
 void TestScreenshotScale(ID3D11Device* device,PCWSTR base,bool settings);
 void TestScreenshotCursor(ID3D11Device* device,PCWSTR base);
-Selection Select(Desktop& desktop, Action mode,RECT initial={});
+struct SelectorDispatch {
+    HWND host{};
+    bool interrupted{};
+};
+Selection Select(Desktop& desktop, Action mode,RECT initial={},SelectorDispatch* dispatch=nullptr);
+void TestCaptureDispatch();
+void TestWarmCards();
+void TestWarmEditors();
+void DrainScreenshotJobs(bool wait);
 RECT PreviousRegion(RECT previous,RECT desktop);
 void TestPreviousRegion();
 void TestSelectorSettings(ID3D11Device* device,PCWSTR base,unsigned control);

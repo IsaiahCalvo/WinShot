@@ -51,6 +51,21 @@ public class PopupWindowCaptureTests
     }
 
     [Fact]
+    public void SmallFlyoutIsSelectableUntilItBecomesFullyTransparent()
+    {
+        using var dpi = new PhysicalPixels();
+        using var owner = ShowOwner();
+        using var tip = new PopupForm(0x08000080) { Bounds = new Rectangle(100, 100, 20, 16) };
+        tip.Show(owner);
+        WF.Application.DoEvents();
+        AssertAheadOfOwner(tip.Handle, owner.Handle);
+        tip.Opacity = 0;
+        WF.Application.DoEvents();
+        Assert.DoesNotContain(WindowEnumerator.GetTopLevelWindows(), w => w.Handle == tip.Handle);
+        Assert.DoesNotContain(WindowEnumerator.GetSnapRectangles(), r => r.Handle == tip.Handle);
+    }
+
+    [Fact]
     public void VisibleCloakedHelperIsExcludedFromBothLists()
     {
         using var dpi = new PhysicalPixels();

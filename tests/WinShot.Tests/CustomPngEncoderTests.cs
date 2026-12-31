@@ -16,6 +16,27 @@ namespace WinShot.Tests;
 [Collection("Runtime speed")]
 public class CustomPngEncoderTests(ITestOutputHelper output)
 {
+    [Fact]
+    public void NormalAndHistoryWritesShareOneExactCapture()
+    {
+        using var source = Fixture(513, 361, "alpha");
+        var shared = new ImageSaver.SharedPng();
+        string path = Path.Combine(AppContext.BaseDirectory, $"{Guid.NewGuid():N}.png");
+        try
+        {
+            ImageSaver.Save(source, path, shared);
+            using var encoded = new MemoryStream();
+            encoded.Write(File.ReadAllBytes(path));
+            Verify(source, encoded, "alpha");
+            using var second = new MemoryStream();
+            using var disposed = new Bitmap(1, 1);
+            disposed.Dispose(); // A redundant encode would touch this bitmap and throw.
+            shared.Write(disposed, second);
+            Assert.Equal(encoded.ToArray(), second.ToArray());
+        }
+        finally { File.Delete(path); }
+    }
+
     // Run the same warm median on both revisions. Exclude fixture creation,
     // allocation of the output stream, disk I/O and decoder checks.
     [Theory]

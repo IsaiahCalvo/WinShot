@@ -1012,6 +1012,8 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
             size / 2,
             CreateSvgIcon(assetName, Math.Max(14, (int)Math.Round(size * 0.56)), _visuals.Glyph)));
 
+    internal static int CopyGlyphSize(int height) => Math.Max(14, (int)Math.Round(height * 0.52));
+
     private void AddCopyButton(string label, string tip, int x, int y, int width, int height, Action action)
         => _buttons.Add(new ActionButton(
             tip,
@@ -1479,7 +1481,7 @@ public sealed class FastQuickActionsWindow : LayeredCardForm
         {
             var flags = WF.TextFormatFlags.SingleLine | WF.TextFormatFlags.NoPadding;
             SD.Size labelSize = WF.TextRenderer.MeasureText(g, "Copied", button.LabelFont, SD.Size.Empty, flags);
-            int iconWidth = Math.Max(14, (int)Math.Round(button.Bounds.Height * 0.52));
+            int iconWidth = CopyGlyphSize(button.Bounds.Height);
             int gap = Math.Max(4, button.Bounds.Height / 7);
             int contentWidth = iconWidth + gap + labelSize.Width;
             int contentX = button.Bounds.Left + (button.Bounds.Width - contentWidth) / 2;

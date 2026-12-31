@@ -48,6 +48,9 @@ public partial class App : Application
     private LiveScreenColorPicker? _liveColorPicker;
     private readonly ScreenColorHistory _screenColorHistory = new();
     private string? _pendingCaptureCommand;
+    private PostCaptureSet? _queuedThen;
+    private HostFrame? _incomingFrame, _queuedFrame, _activeFrame;
+    private Action? _cancelSelector;
     /// <summary>Process that owned the foreground window when the current capture was asked
     /// for. Stamped into the history file name so the tile can show a source-app badge.</summary>
     private string? _captureSourceApp;
@@ -270,7 +273,14 @@ public partial class App : Application
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(nint hwnd);
 
-    internal void RunWorkerCommand(string raw)
+    internal void RunWorkerCommand(string raw, HostFrame? frame = null)
+    {
+        _incomingFrame = frame;
+        try { RouteWorkerCommand(raw); }
+        finally { _incomingFrame?.Dispose(); _incomingFrame = null; }
+    }
+
+    private void RouteWorkerCommand(string raw)
     {
         _workerIdleSince = 0;
         if (raw == "welcome") { ShowFirstRunWelcome(); return; }
@@ -1301,8 +1311,7 @@ public partial class App : Application
     internal void DispatchHotkey(string command)
     {
         EnsureCommandHooks();
-        if (command == "pick-color") PickColorFlow();
-        else TrayAction(command)();
+        TrayAction(command)();
     }
 
     internal IEnumerable<string> BindableCommandIdsForTest() =>
@@ -1402,23 +1411,22 @@ public partial class App : Application
         QueueCaptureCommand(cmd, options.Then);
     }
 
-    /// <summary>Queues a capture command, or returns false when one was already running and this
-    /// press is dropped — callers that moved a window out of the way need to know which.</summary>
+    // One pending slot. Never interrupt a recording or a committed save. A
+    // replacement waits for the existing selector to park and release its frame.
     private bool QueueCaptureCommand(string cmd, PostCaptureSet? thenOverride = null)
     {
-        // A capture flow is already active (selector open, overlay finishing): drop the
-        // command instead of parking it in the pending slot. Every caller is user-initiated
-        // (hotkey, tray, winshot://), and replaying a press made while the selector was
-        // already open reads as a ghost re-trigger right after the user cancels with Esc.
-        if (_captureInProgress || _recording?.SelectionUiActive == true) return false;
-        // Read the owning app now, while the user's window is still foreground — once the
-        // selector overlay is up, or the history write runs on the thread pool, the answer
-        // is WinShot. History tags the file with it so the card can wear an app badge.
-        if (cmd != "pick-color")
+        if (_recording?.SelectionUiActive == true) return false;
+        if (!_captureInProgress && cmd != "pick-color")
             _captureSourceApp = FileNamer.GetForegroundInfo().App;
         _pendingCaptureCommand = cmd;
-        _pendingThenOverride = thenOverride;
-        SchedulePendingCaptureDrain();
+        _queuedThen = thenOverride;
+        _queuedFrame?.Dispose();
+        _queuedFrame = _incomingFrame;
+        _incomingFrame = null;
+        var cancel = _cancelSelector;
+        _cancelSelector = null;
+        cancel?.Invoke();
+        if (!_captureInProgress) SchedulePendingCaptureDrain();
         return true;
     }
 
@@ -1511,6 +1519,7 @@ public partial class App : Application
 
     private void FinishCaptureFlow()
     {
+        _cancelSelector = null;
         _captureInProgress = false;
         // A cancelled flow never reached HandleCapture; drop its override with it.
         _pendingThenOverride = null;
@@ -1522,8 +1531,7 @@ public partial class App : Application
     /// <summary>
     /// Shared envelope for every capture flow: the single-capture-in-progress guard, one
     /// failure funnel (log + balloon), and the guaranteed FinishCaptureFlow release. The
-    /// guard runs synchronously before the first await, so a second trigger while a capture
-    /// is active is dropped exactly as before. Fire-and-forget (async void) to match the
+    /// guard runs synchronously before the first await, so the pending slot can replace a selector safely. Fire-and-forget (async void) to match the
     /// hotkey/tray/pipe callers; exceptions surface through <paramref name="body"/>'s Task
     /// and are caught here rather than lost to the sync context.
     /// </summary>
@@ -1576,24 +1584,17 @@ public partial class App : Application
     {
         try
         {
-            while (_pendingCaptureCommand is not null)
+            await Dispatcher.InvokeAsync(() =>
             {
-                if (_captureInProgress)
-                {
-                    // A flow started between this command being queued and the drain
-                    // reaching it (rapid double-press pumped before the first flow set
-                    // _captureInProgress): drop it, same intent as the guard in
-                    // QueueCaptureCommand — a press made while a capture is active must
-                    // never replay after the user cancels.
-                    _pendingCaptureCommand = null;
-                    _pendingThenOverride = null;
-                    return;
-                }
-
-                string cmd = _pendingCaptureCommand;
+                if (_captureInProgress || _pendingCaptureCommand is not string cmd) return;
                 _pendingCaptureCommand = null;
-                await Dispatcher.InvokeAsync(() => ExecuteCaptureCommand(cmd));
-            }
+                _pendingThenOverride = _queuedThen;
+                _queuedThen = null;
+                _activeFrame = _queuedFrame;
+                _queuedFrame = null;
+                try { ExecuteCaptureCommand(cmd); }
+                finally { _activeFrame?.Dispose(); _activeFrame = null; }
+            });
         }
         finally
         {
@@ -1612,6 +1613,8 @@ public partial class App : Application
         "Region capture failed", "Capture failed", async () =>
         {
             var selector = FastRegionSelectorDialog.Rent(CreateWindowListTask, _settings);
+            selector.InitialFrame = _activeFrame;
+            _cancelSelector = selector.Cancel;
             PerfLog.TrackFirstShown(selector, mode == FastRegionSelectorDialog.SelectorMode.Window ? "capture-window selector" : "capture-area selector");
             try
             {
@@ -1670,6 +1673,7 @@ public partial class App : Application
             }
             finally
             {
+                _cancelSelector = null;
                 FastRegionSelectorDialog.Return(selector);
             }
         });
@@ -1691,6 +1695,7 @@ public partial class App : Application
         if (_captureInProgress || _recording?.SelectionUiActive == true) return null;
         _captureInProgress = true;
         var selector = FastRegionSelectorDialog.Rent(CreateWindowListTask, _settings);
+        _cancelSelector = selector.Cancel;
         try
         {
             if (await selector.ShowAsync(FastRegionSelectorDialog.SelectorMode.Area, elementHover: true)
@@ -1750,6 +1755,8 @@ public partial class App : Application
         "Measure mode failed", "Measure failed", async () =>
         {
             var selector = FastRegionSelectorDialog.Rent(CreateWindowListTask, _settings);
+            selector.InitialFrame = _activeFrame;
+            _cancelSelector = selector.Cancel;
             PerfLog.TrackFirstShown(selector, "measure selector");
             try
             {
@@ -1767,6 +1774,7 @@ public partial class App : Application
             }
             finally
             {
+                _cancelSelector = null;
                 FastRegionSelectorDialog.Return(selector);
             }
         });
@@ -1780,7 +1788,9 @@ public partial class App : Application
             {
                 previousResults?.HideResults();
                 _liveColorPicker ??= new LiveScreenColorPicker();
+                _cancelSelector = _liveColorPicker.Cancel;
                 var live = await _liveColorPicker.PickAsync();
+                _cancelSelector = null;
                 pick = live.Available ? live : await PickColorFromSnapshotAsync();
             }
             finally
@@ -1829,6 +1839,7 @@ public partial class App : Application
         var selector = FastRegionSelectorDialog.Rent(CreateWindowListTask, _settings);
         try
         {
+            _cancelSelector = selector.Cancel;
             var result = await selector.ShowAsync(FastRegionSelectorDialog.SelectorMode.Color);
             if (result == WF.DialogResult.Abort)
                 throw new InvalidOperationException("WinShot could not read the screen.");
@@ -1836,7 +1847,7 @@ public partial class App : Application
                 ? new(true, selector.SelectedColor, selector.SelectedColorPoint)
                 : new(true, null);
         }
-        finally { FastRegionSelectorDialog.Return(selector); }
+        finally { _cancelSelector = null; FastRegionSelectorDialog.Return(selector); }
     }
 
     /// <summary>
@@ -1864,7 +1875,9 @@ public partial class App : Application
         "Fullscreen capture failed", "Capture failed", async () =>
         {
             var sw = Stopwatch.StartNew();
-            var capture = await RunCaptureWorkAsync(CaptureDesktopRespectingSettings);
+            var frozen = _settings.Current.HideDesktopIconsDuringCapture ? null : _activeFrame?.Read(CaptureService.VirtualScreen);
+            var capture = frozen is null ? await RunCaptureWorkAsync(CaptureDesktopRespectingSettings)
+                : WithCursorIfWanted(frozen, CaptureService.VirtualScreen);
             LogPerf("capture-fullscreen screen grab", sw);
             await HandleCapture(capture, originScreenRect: CaptureService.VirtualScreen);
         });
@@ -1923,6 +1936,8 @@ public partial class App : Application
             var selector = FastAllInOneSelectorDialog.Rent(CreateWindowListTask, _settings);
             try
             {
+                selector.InitialFrame = _activeFrame;
+                _cancelSelector = selector.Cancel;
                 PerfLog.TrackFirstShown(selector, "all-in-one selector");
                 WF.DialogResult result = await selector.ShowAsync();
                 // Measure leaves All-In-One rather than acting on a region, so it is decided
@@ -1946,6 +1961,7 @@ public partial class App : Application
             }
             finally
             {
+                _cancelSelector = null;
                 FastAllInOneSelectorDialog.Return(selector);
                 if (measureRequested && _pendingCaptureCommand is null)
                 {
@@ -2240,6 +2256,7 @@ public partial class App : Application
         HistoryCaptureKind historyKind,
         SD.Rectangle? originScreenRect = null)
     {
+        var png = actions.Save && _settings.Current.HistoryEnabled ? new ImageSaver.SharedPng() : null;
         bool cardOwns = actions.Overlay;
         bool editorOwns = !cardOwns && actions.Annotate;
         bool ownerRunsHistoryAndCopy = cardOwns || editorOwns;
@@ -2247,7 +2264,7 @@ public partial class App : Application
         try
         {
             if (!ownerRunsHistoryAndCopy)
-                _ = AddHistoryAsync(bmp, cloneOnCallerThread: true, historyKind);
+                _ = AddHistoryAsync(bmp, cloneOnCallerThread: true, historyKind, png);
 
             // PostCaptureSet's field order IS this order, and its remarks say why: the sinks
             // that finish and let go of their copy first, then the windows that stay open,
@@ -2266,7 +2283,7 @@ public partial class App : Application
             }
 
             if (actions.Save)
-                SaveSilently(CaptureService.CloneBitmap(bmp)); // takes ownership
+                SaveSilently(CaptureService.CloneBitmap(bmp), png); // takes ownership
 
             if (actions.Annotate && !editorOwns)
                 OpenDirectEditCapture(CaptureService.CloneBitmap(bmp), historyKind,
@@ -2289,14 +2306,14 @@ public partial class App : Application
             if (cardOwns)
             {
                 ShowOverlayWithDeferredCaptureWork(bmp, autoCopy: actions.Copy, historyKind,
-                    originScreenRect is { } rect ? WF.Screen.FromRectangle(rect).WorkingArea : null);
+                    originScreenRect is { } rect ? WF.Screen.FromRectangle(rect).WorkingArea : null, png);
                 return;
             }
 
             if (editorOwns)
             {
                 OpenDirectEditCapture(bmp, historyKind,
-                    addHistory: true, autoCopy: actions.Copy, originScreenRect: originScreenRect);
+                    addHistory: true, autoCopy: actions.Copy, originScreenRect: originScreenRect, png: png);
                 return;
             }
         }
@@ -2317,7 +2334,8 @@ public partial class App : Application
         HistoryCaptureKind historyKind,
         bool addHistory = true,
         bool autoCopy = true,
-        SD.Rectangle? originScreenRect = null)
+        SD.Rectangle? originScreenRect = null,
+        ImageSaver.SharedPng? png = null)
     {
         DirectEditCaptureTestHooks? hooks = DirectEditTestHooks;
         // Read the tag NOW, on the caller's thread. The field is overwritten by the next
@@ -2328,7 +2346,7 @@ public partial class App : Application
             ? hooks?.HistoryWork ?? (source =>
                 Task.Run(() =>
                 {
-                    try { _history.Add(source, historyKind, sourceApp); }
+                    try { _history.AddShared(source, historyKind, sourceApp, png); }
                     catch (Exception ex) { Log.Error("Failed to add direct Edit capture to history", ex); }
                 }))
             : _ => Task.CompletedTask;
@@ -2378,13 +2396,14 @@ public partial class App : Application
     private Task<string?> AddHistoryAsync(
         SD.Bitmap bmp,
         bool cloneOnCallerThread,
-        HistoryCaptureKind historyKind = HistoryCaptureKind.Regular)
+        HistoryCaptureKind historyKind = HistoryCaptureKind.Regular,
+        ImageSaver.SharedPng? png = null)
     {
         if (cloneOnCallerThread)
         {
             try
             {
-                return AddHistoryCopyAsync(CaptureService.CloneBitmap(bmp), historyKind);
+                return AddHistoryCopyAsync(CaptureService.CloneBitmap(bmp), historyKind, png);
             }
             catch (Exception ex)
             {
@@ -2399,7 +2418,7 @@ public partial class App : Application
             try
             {
                 using var copy = CaptureService.CloneBitmap(bmp);
-                return _history.Add(copy, historyKind, sourceApp);
+                return _history.AddShared(copy, historyKind, sourceApp, png);
             }
             catch (Exception ex)
             {
@@ -2411,14 +2430,15 @@ public partial class App : Application
 
     private Task<string?> AddHistoryCopyAsync(
         SD.Bitmap copy,
-        HistoryCaptureKind historyKind = HistoryCaptureKind.Regular)
+        HistoryCaptureKind historyKind = HistoryCaptureKind.Regular,
+        ImageSaver.SharedPng? png = null)
     {
         string? sourceApp = _captureSourceApp;
         return TrackWorkerJob(Task.Run(() =>
         {
             using (copy)
             {
-                try { return _history.Add(copy, historyKind, sourceApp); }
+                try { return _history.AddShared(copy, historyKind, sourceApp, png); }
                 catch (Exception ex)
                 {
                     Log.Error("Failed to add capture to history", ex);
@@ -2554,7 +2574,8 @@ public partial class App : Application
         SD.Bitmap bmp,
         bool autoCopy,
         HistoryCaptureKind historyKind,
-        SD.Rectangle? targetWorkingArea)
+        SD.Rectangle? targetWorkingArea,
+        ImageSaver.SharedPng? png = null)
     {
         var sw = Stopwatch.StartNew();
         var historyPathSource = new TaskCompletionSource<string?>(
@@ -2572,7 +2593,7 @@ public partial class App : Application
         long wireMs = sw.ElapsedMilliseconds - createMs;
         // Start before returning to the input pump. A target can request HDROP on
         // DragEnter, and that synchronous OLE call must never wait on a UI callback.
-        _ = TrackWorkerJob(RunDeferredOverlayCaptureWorkAsync(bmp, historyPathSource, captureWorkComplete, autoCopy, historyKind));
+        _ = TrackWorkerJob(RunDeferredOverlayCaptureWorkAsync(bmp, historyPathSource, captureWorkComplete, autoCopy, historyKind, png));
         long queueMs = sw.ElapsedMilliseconds - createMs - wireMs;
         overlay.Show();
         long totalMs = sw.ElapsedMilliseconds;
@@ -2585,7 +2606,8 @@ public partial class App : Application
         TaskCompletionSource<string?> historyPathCompletion,
         TaskCompletionSource<object?> captureWorkCompletion,
         bool autoCopy,
-        HistoryCaptureKind historyKind)
+        HistoryCaptureKind historyKind,
+        ImageSaver.SharedPng? png = null)
     {
         try
         {
@@ -2601,7 +2623,7 @@ public partial class App : Application
                 try
                 {
                     using var copy = CaptureService.CloneBitmap(bmp);
-                    return _history.AddFast(copy, historyKind, sourceApp);
+                    return _history.AddFast(copy, historyKind, sourceApp, png);
                 }
                 catch (Exception ex)
                 {
@@ -2652,7 +2674,7 @@ public partial class App : Application
         overlay.BackgroundRequested += BackgroundFromOverlay;
     }
 
-    private void SaveSilently(SD.Bitmap bmp)
+    private void SaveSilently(SD.Bitmap bmp, ImageSaver.SharedPng? png)
     {
         string path;
         try
@@ -2727,7 +2749,7 @@ public partial class App : Application
             {
                 try
                 {
-                    ImageSaver.Save(bmp, path);
+                    ImageSaver.Save(bmp, path, png);
                     Dispatcher.InvokeAsync(() =>
                     {
                         NotifyAction(
@@ -2766,6 +2788,8 @@ public partial class App : Application
             SD.Bitmap? crop = null;
             SD.Point? anchor = null;
             var selector = FastRegionSelectorDialog.Rent(CreateWindowListTask, _settings);
+            selector.InitialFrame = _activeFrame;
+            _cancelSelector = selector.Cancel;
             PerfLog.TrackFirstShown(selector, "ocr selector");
             try
             {
@@ -2791,6 +2815,7 @@ public partial class App : Application
             }
             finally
             {
+                _cancelSelector = null;
                 FastRegionSelectorDialog.Return(selector);
             }
             if (crop is null) return;
@@ -3004,6 +3029,8 @@ public partial class App : Application
             SD.Rectangle? picked = null;
             SD.Point? panePress = null;
             var selector = FastRegionSelectorDialog.Rent(CreateWindowListTask, _settings);
+            selector.InitialFrame = _activeFrame;
+            _cancelSelector = selector.Cancel;
             PerfLog.TrackFirstShown(selector, "scrolling selector");
             try
             {
@@ -3019,6 +3046,7 @@ public partial class App : Application
             }
             finally
             {
+                _cancelSelector = null;
                 FastRegionSelectorDialog.Return(selector);
             }
             if (picked is not SD.Rectangle region) return;

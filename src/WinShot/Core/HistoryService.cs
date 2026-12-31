@@ -48,10 +48,13 @@ public class HistoryService
         => AddCore(bmp, kind, sourceApp, pruneAsync: false);
 
     // Quick Access can hand OLE the closed PNG as soon as the write finishes.
-    internal string? AddFast(Bitmap bmp, HistoryCaptureKind kind = HistoryCaptureKind.Regular, string? sourceApp = null)
-        => AddCore(bmp, kind, sourceApp, pruneAsync: true);
+    internal string? AddFast(Bitmap bmp, HistoryCaptureKind kind = HistoryCaptureKind.Regular, string? sourceApp = null,
+        ImageSaver.SharedPng? png = null) => AddCore(bmp, kind, sourceApp, true, png);
 
-    private string? AddCore(Bitmap bmp, HistoryCaptureKind kind, string? sourceApp, bool pruneAsync)
+    internal string? AddShared(Bitmap bmp, HistoryCaptureKind kind, string? sourceApp, ImageSaver.SharedPng? png)
+        => AddCore(bmp, kind, sourceApp, false, png);
+
+    private string? AddCore(Bitmap bmp, HistoryCaptureKind kind, string? sourceApp, bool pruneAsync, ImageSaver.SharedPng? png = null)
     {
         if (!_settings.Current.HistoryEnabled) return null;
         lock (_gate)
@@ -61,7 +64,7 @@ public class HistoryService
             string suffix = kind == HistoryCaptureKind.Scrolling ? "-scroll" : string.Empty;
             string path = Path.Combine(
                 dir, $"{DateTime.Now:yyyyMMdd-HHmmss-fff}{suffix}{SourceAppSuffix(sourceApp)}.png");
-            ImageSaver.SaveFastPng(bmp, path);
+            ImageSaver.SaveFastPng(bmp, path, png);
             if (!pruneAsync)
                 PruneAfterSave();
             else if (!_pruneQueued)

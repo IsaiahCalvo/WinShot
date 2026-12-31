@@ -57,6 +57,30 @@ struct Graphics {
             rect, brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 };
+// All card drawing runs serially on the owning UI thread. The target is
+// detached after each RenderPixels. Editors keep independent targets and DPI.
+struct UiGraphicsCache {
+    ComPtr<ID3D11Device> device;
+    Graphics card;
+    ComPtr<ID3D11Texture2D> surface, readback;
+    UINT width{},height{};
+};
+inline thread_local UiGraphicsCache uiGraphicsCache;
+inline UiGraphicsCache& UiGraphics(ID3D11Device* preferred=nullptr) {
+    auto& cache=uiGraphicsCache;
+    if (!cache.device || FAILED(cache.device->GetDeviceRemovedReason())) {
+        UiGraphicsCache next;
+        if (preferred) next.device=preferred;
+        else Check(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            nullptr,0,D3D11_SDK_VERSION,&next.device,nullptr,nullptr));
+        next.card.Open(next.device.Get());
+        next.card.Text();
+        cache=std::move(next);
+    }
+    return cache;
+}
+inline void ReleaseUiGraphics() { uiGraphicsCache={}; }
+
 inline ComPtr<ID2D1Bitmap1> ImageBitmap(Graphics& g, const Image& image) {
     const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
@@ -67,8 +91,22 @@ inline ComPtr<ID2D1Bitmap1> ImageBitmap(Graphics& g, const Image& image) {
 template <typename Paint>
 Image RenderPixels(Graphics& g, ID3D11Device* device, UINT width, UINT height, Paint paint) {
     constexpr auto format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    auto texture = Texture(device, width, height, format, D3D11_BIND_RENDER_TARGET);
-    auto stage = Texture(device, width, height, format, 0, D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ);
+    auto& cache=uiGraphicsCache;
+    const bool card=cache.device.Get()==device && cache.card.draw.Get()==g.draw.Get();
+    ComPtr<ID3D11Texture2D> texture,stage;
+    if (card && cache.width==width && cache.height==height && cache.surface && cache.readback) {
+        texture=cache.surface;
+        stage=cache.readback;
+    } else {
+        texture=Texture(device,width,height,format,D3D11_BIND_RENDER_TARGET);
+        stage=Texture(device,width,height,format,0,D3D11_USAGE_STAGING,D3D11_CPU_ACCESS_READ);
+        if (card) {
+            cache.surface=texture;
+            cache.readback=stage;
+            cache.width=width;
+            cache.height=height;
+        }
+    }
     auto bitmap = g.Bitmap(texture.Get(), D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW);
     g.draw->SetTarget(bitmap.Get());
     g.draw->BeginDraw();

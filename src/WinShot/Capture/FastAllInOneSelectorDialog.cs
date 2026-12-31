@@ -206,6 +206,8 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
         }
     }
 
+    internal HostFrame? InitialFrame { private get; set; }
+
     public async Task<WF.DialogResult> ShowAsync()
     {
         SelectedWindow = IntPtr.Zero;
@@ -221,8 +223,10 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
         // Grab the freeze BEFORE any surface is shown so the overlay opens already frozen —
         // see SelectorFreeze for the root cause of the entry flicker this replaces.
         DisposeFrozen();
-        _gpu = SelectorFreeze.TryGpuGrab(_options.FreezeScreen);
-        if (_gpu is null)
+        _frozen = _options.FreezeScreen ? InitialFrame?.Read(_vs) : null;
+        InitialFrame = null;
+        _gpu = SelectorFreeze.TryGpuGrab(_frozen is null && _options.FreezeScreen);
+        if (_gpu is null && _frozen is null)
             _frozen = SelectorFreeze.TryGrabBeforeShow(_options.FreezeScreen);
         SelectorEntry entry = SelectorFreeze.ChooseEntry(_options.FreezeScreen, HasFullSurfaceBackground);
         StartWindowLoad();

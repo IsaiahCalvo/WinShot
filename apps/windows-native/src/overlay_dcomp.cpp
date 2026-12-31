@@ -113,6 +113,10 @@ std::vector<WindowTarget> EnumerateWindowTargets(RECT desktop, DWORD excludedPro
         constexpr LONG_PTR clickThrough = WS_EX_TRANSPARENT | WS_EX_LAYERED;
         const auto exStyle = GetWindowLongPtrW(window,GWL_EXSTYLE);
         if ((exStyle & clickThrough) == clickThrough) return TRUE;
+        BYTE alpha{};
+        DWORD flags{};
+        if ((exStyle & WS_EX_LAYERED) && GetLayeredWindowAttributes(window,nullptr,&alpha,&flags) &&
+            (flags & LWA_ALPHA) && !alpha) return TRUE;
         DWORD cloaked{};
         if (SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_CLOAKED,&cloaked,sizeof(cloaked))) && cloaked) return TRUE;
 
@@ -135,7 +139,7 @@ std::vector<WindowTarget> EnumerateWindowTargets(RECT desktop, DWORD excludedPro
             OffsetRect(&region,raw.left,raw.top);
             if (!IntersectRect(&frame,&frame,&region)) return TRUE;
         }
-        if (Width(frame) < 30 || Height(frame) < 30 || !IntersectRect(&clipped,&frame,&context.desktop))
+        if (Width(frame) < 20 || Height(frame) < 16 || !IntersectRect(&clipped,&frame,&context.desktop))
             return TRUE;
 
         // Keep the HWND in enumeration order, including owned dialogs and flyouts.
@@ -933,7 +937,9 @@ struct Selector {
             if (action==Action::Window || action==Action::Region)
                 for (const auto& target : windows) if (EqualRect(&target.bounds,&selected)) {
                     if (action==Action::Window) result.window=target.window;
-                    result.keepSnapshot=target.transient;
+                    // Alt explicitly requests a fresh, raised window. Never
+                    // raise transient targets: changing focus can dismiss them.
+                    result.keepSnapshot=target.transient || (action==Action::Window && !(GetKeyState(VK_MENU)&0x8000));
                     break;
                 }
         }
@@ -1154,6 +1160,11 @@ void TestPopupWindowTargets() {
     auto dialog = create(WS_EX_DLGMODALFRAME,L"#32770",L"Error",dialogBounds,parent.window);
     auto popup = create(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,L"Static",L"",popupBounds,dialog.window);
     auto overlay = create(WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT,L"Static",L"Overlay",parentBounds);
+    auto tip = create(WS_EX_TOOLWINDOW,L"Static",L"",{315,210,335,226},parent.window);
+    auto clear = create(WS_EX_LAYERED,L"Static",L"",parentBounds);
+    ShowWindow(tip.window,SW_SHOWNOACTIVATE);
+    ShowWindow(clear.window,SW_SHOWNOACTIVATE);
+    if (!SetLayeredWindowAttributes(clear.window,0,0,LWA_ALPHA)) Check(E_FAIL);
     auto tiny = create(WS_EX_TOPMOST,L"Static",L"Tiny",{10,10,20,20});
     auto hidden = create(0,L"Static",L"Hidden",parentBounds);
     auto shell = create(WS_EX_TOPMOST,L"Static",L"Program Manager",parentBounds);
@@ -1172,7 +1183,8 @@ void TestPopupWindowTargets() {
     };
     if (!(index(popup.window) < index(dialog.window) && index(dialog.window) < index(parent.window) &&
           index(parent.window) < targets.end())) Check(E_FAIL);
-    for (auto window : {overlay.window,tiny.window,hidden.window,shell.window})
+    if (index(tip.window)==targets.end()) Check(E_FAIL);
+    for (auto window : {overlay.window,tiny.window,hidden.window,shell.window,clear.window})
         if (index(window) != targets.end()) Check(E_FAIL);
     if (!EnumerateWindowTargets(desktop,GetCurrentProcessId()).empty()) Check(E_FAIL);
 
@@ -1188,7 +1200,7 @@ void TestPopupWindowTargets() {
             const auto expected = index(window)->bounds;
             if (!EqualRect(&selector.result.area,&expected) ||
                 selector.result.window != (mode == Action::Window ? window : nullptr) ||
-                selector.result.keepSnapshot != (window != parent.window)) Check(E_FAIL);
+                selector.result.keepSnapshot != (mode==Action::Window || window != parent.window)) Check(E_FAIL);
         }
     }
 }
@@ -1198,7 +1210,7 @@ RECT PreviousRegion(RECT previous,RECT desktop) {
     IntersectRect(&region,&previous,&desktop);
     return region;
 }
-Selection Select(Desktop& desktop, Action mode,RECT initial) {
+Selection Select(Desktop& desktop, Action mode,RECT initial,SelectorDispatch* dispatch) {
     if (mode==Action::Record) {
         const auto saved=Settings().lastRecording;
         // A virtual desktop may contain holes after a display is unplugged or moved.
@@ -1228,16 +1240,26 @@ Selection Select(Desktop& desktop, Action mode,RECT initial) {
     if (!active && !selector.panes.empty()) active = selector.panes.front()->window;
     if (active) SetForegroundWindow(active);
     MSG message{};
-    while (!selector.done) {
+    while (!selector.done && !(dispatch && dispatch->interrupted)) {
         const int received = GetMessageW(&message, nullptr, 0, 0);
         if (received <= 0) {
             if (!received) PostQuitMessage(static_cast<int>(message.wParam));
             break;
         }
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
+        if (message.message==WM_HOTKEY && !message.hwnd) {
+            if (dispatch && dispatch->host)
+                SendMessageW(dispatch->host,WM_HOTKEY,message.wParam,message.lParam);
+            else {
+                PostThreadMessageW(GetCurrentThreadId(),WM_HOTKEY,message.wParam,message.lParam);
+                break;
+            }
+        } else {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
     }
-    // Raise ordinary windows for an unobstructed capture. Transient surfaces can
+    if (dispatch && dispatch->interrupted) selector.result={};
+    // Raise explicitly requested windows for an unobstructed capture. Transient surfaces can
     // disappear on a focus change, so their capture uses the frame shown in the picker.
     if (selector.result.window && !selector.result.keepSnapshot) {
         SetForegroundWindow(selector.result.window);

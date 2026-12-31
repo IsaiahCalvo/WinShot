@@ -61,8 +61,10 @@ public class QuickAccessDragPerformanceTests(ITestOutputHelper output)
             Assert.Equal(0x80, GetWindowLong(card.Handle, -20) & 0x40080);
             Assert.True(Field<SD.Rectangle>(card, "_placedWorkingArea").Contains(card.Bounds));
             var buttons = Field<System.Collections.IEnumerable>(card, "_buttons").Cast<object>();
-            var glyphs = buttons.Select(b => Assert.IsType<SD.Bitmap>(b.GetType().GetProperty("Icon")!.GetValue(b))).ToArray();
-            Assert.Equal(5, glyphs.Length);
+            var glyphs = buttons.Where(b => (string?)b.GetType().GetProperty("AccessibleName")!.GetValue(b) != "Copy")
+                .Select(b => Assert.IsType<SD.Bitmap>(b.GetType().GetProperty("Icon")!.GetValue(b))).ToArray();
+            Assert.Equal(4, glyphs.Length);
+            Assert.Equal(MorphIcon.QuickCopy, Field<MorphIconAnimator>(card, "_copyIcon").Icon);
             icons ??= glyphs;
             for (int k = 0; k < icons.Length; k++) Assert.Same(icons[k], glyphs[k]);
             var ghost = Field<DragPreview>(card, "_dragPreview");

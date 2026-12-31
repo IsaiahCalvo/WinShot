@@ -244,6 +244,152 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
     }
 
     [Fact]
+    public async Task StalledAcknowledgementRetriesSameRequestAndCannotBlockQuit()
+    {
+        Build();
+        Configure("");
+        using var ready = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Ready");
+        NamedPipeServerStream Listener() => new(id, PipeDirection.InOut, 4, PipeTransmissionMode.Byte,
+            PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
+        using var hung = Listener();
+        using var recovery = Listener();
+        using var timeout = new CancellationTokenSource(5000);
+        var host = Launch(StartInfo(Native));
+        Assert.True(ready.WaitOne(3000));
+        nint window = HostWindow(host);
+        Assert.True(PostMessage(window, 0x312, 1, 0));
+        await hung.WaitForConnectionAsync(timeout.Token);
+        using var reader = new StreamReader(hung);
+        var request = await reader.ReadLineAsync(timeout.Token);
+        Assert.StartsWith("\u0001{", request);
+        var watch = Stopwatch.StartNew();
+        await recovery.WaitForConnectionAsync(timeout.Token);
+        using var second = new StreamReader(recovery);
+        Assert.Equal(request, await second.ReadLineAsync(timeout.Token));
+        Assert.InRange(watch.ElapsedMilliseconds, 0, 1800);
+        Report($"Stalled worker retry {watch.Elapsed.TotalMilliseconds:F2} ms");
+        watch.Restart();
+        Assert.True(PostMessage(window, 0x10, 0, 0));
+        await host.WaitForExitAsync(timeout.Token);
+        Assert.Equal(0, host.ExitCode);
+        Assert.InRange(watch.ElapsedMilliseconds, 0, 1000);
+        Report($"Quit with two stalled connections {watch.Elapsed.TotalMilliseconds:F2} ms");
+    }
+
+    [Fact]
+    public void ReloadReclaimsBlockedShortcutWithoutChangingOtherBindings()
+    {
+        Build();
+        Configure("Ctrl+Shift+Alt+F22");
+        using var ready = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Ready");
+        using var removed = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Removed");
+        Assert.True(RegisterHotKey(0, 318, 7, 0x85));
+        Process host;
+        try
+        {
+            host = Launch(StartInfo(Native));
+            Assert.True(ready.WaitOne(3000));
+            Assert.False(Free(0x86));
+        }
+        finally { Assert.True(UnregisterHotKey(0, 318)); }
+        var watch = Stopwatch.StartNew();
+        Configure("Ctrl+Shift+Alt+F22");
+        Assert.True(SpinWait.SpinUntil(() => !Free(0x85), 2500));
+        Assert.False(Free(0x86));
+        Report($"Shortcut reclaimed {watch.Elapsed.TotalMilliseconds:F2} ms");
+        StopHost(host, removed);
+    }
+
+    [Fact]
+    public void ColdHostHandsFrameToWorkerBeforeBootAndSavesExactPixels()
+    {
+        new VisibleDesktopGuardTests().TestsMustNotRunOnTheVisibleDesktop();
+        Build();
+        Configure("", s =>
+        {
+            s.FreezeScreen = true;
+            s.SettingsSchemaVersion = PostCaptureMigration.MatrixSchemaVersion;
+            s.HotkeyCaptureFullscreen = "Ctrl+Shift+Alt+F22";
+            s.ScreenshotSave = true;
+            s.ScreenshotCopy = s.ScreenshotShowOverlay = s.HistoryEnabled = s.PlaySounds = false;
+            s.HideDesktopIconsDuringCapture = s.DownscaleHiDpi = false;
+        });
+        using var ready = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Ready");
+        using var removed = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Removed");
+        var info = StartInfo(Native);
+        info.Environment["WINSHOT_TEST_FREEZE"] = "1";
+        var host = Launch(info);
+        Assert.True(ready.WaitOne(3000));
+        var window = HostWindow(host);
+        long start = Stopwatch.GetTimestamp();
+        Assert.True(PostMessage(window, 0x312, 1, 0));
+        Assert.True(SpinWait.SpinUntil(() => GetProp(window, "WinShot.Frozen") != 0, 2000));
+        Report($"Hotkey to synthetic host frame {Stopwatch.GetElapsedTime(start, GetProp(window, "WinShot.Frozen")).TotalMilliseconds:F3} ms");
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            try
+            {
+                string? path = Directory.GetFiles(Folder, "*.png").SingleOrDefault();
+                if (path == null) return false;
+                using var image = new System.Drawing.Bitmap(path);
+                return image.GetPixel(0,0).ToArgb() == unchecked((int)0xff204060) &&
+                    image.GetPixel(image.Width-1,image.Height-1).ToArgb() == unchecked((int)0xff204060);
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or OutOfMemoryException) { return false; }
+        }, 10000));
+        var worker = Worker();
+        StopHost(host, removed);
+        CleanExit(worker);
+    }
+
+    [Fact]
+    public async Task DuplicateRequestAcknowledgesTwiceButRunsOnce()
+    {
+        Build();
+        Configure("");
+        using var handled = new Semaphore(0, int.MaxValue, id + ".Handled");
+        var worker = Launch(StartInfo(Managed, "--worker"));
+        using var timeout = new CancellationTokenSource(6000);
+        var line = System.Text.Encoding.UTF8.GetBytes($"\u0001{Guid.NewGuid():B}||hotkey:pins-unlock\n");
+        for (int i = 0; i < 2; i++)
+        {
+            using var pipe = new NamedPipeClientStream(".", id, PipeDirection.InOut,
+                PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
+            await pipe.ConnectAsync(timeout.Token);
+            await pipe.WriteAsync(line, timeout.Token);
+            byte[] ack = new byte[1];
+            await pipe.ReadExactlyAsync(ack, timeout.Token);
+            Assert.Equal(1, ack[0]);
+        }
+        Assert.True(handled.WaitOne(3000));
+        CleanExit(worker);
+        Assert.False(handled.WaitOne(0));
+    }
+
+    [Fact]
+    public void FiftyReplacementsAndCancellationsParkEverySelector()
+    {
+        new VisibleDesktopGuardTests().TestsMustNotRunOnTheVisibleDesktop();
+        Build();
+        Configure("", s => s.FreezeScreen = false);
+        var info = StartInfo(Managed, "--worker", "--action", "capture-area");
+        info.Environment["WINSHOT_WORKER_IDLE_MS"] = "15000";
+        var worker = Launch(info);
+        for (int i = 0; i < 50; i++)
+        {
+            var first = WaitForWindow(worker, IsSelector);
+            Assert.True(CommandServer.TrySendToRunningInstance("hotkey:all-in-one", id));
+            var replacement = WaitForWindow(worker, hwnd => hwnd != first && IsSelector(hwnd) && !IsSelector(first));
+            Assert.True(PostMessage(replacement, 0x100, 0x1b, 0));
+            Assert.True(SpinWait.SpinUntil(() => !IsSelector(replacement) &&
+                GetLayeredWindowAttributes(replacement, out _, out byte alpha, out _) && alpha == 0, 3000));
+            if (i < 49) Assert.True(CommandServer.TrySendToRunningInstance("hotkey:capture-area", id));
+        }
+        Assert.True(CommandServer.TrySendToRunningInstance("--quit", id));
+        CleanExit(worker);
+    }
+
+    [Fact]
     public void IsolatedStartupHotkeyReloadWorkerReuseAndExit()
     {
         Build();
@@ -422,7 +568,8 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         var worker = Launch(info);
         nint selector = WaitForWindow(worker, IsSelector);
         // The HUD starts with no focus. Tab through the six settings cells to Record GIF.
-        void Key(nint key) => Assert.NotEqual(0, SendMessageTimeout(selector, 0x100, key, 0, 2, 2000, out _));
+        // Queue keys in order, as Windows does, then verify the recorder actually starts.
+        void Key(nint key) => Assert.True(PostMessage(selector, 0x100, key, 0));
         for (int i = 0; i < 7; i++) Key(0x09);
         Key(0x0d);
         string log = Path.Combine(Folder, "Logs", "winshot.log");
@@ -528,8 +675,6 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out int pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint GetProp(nint hwnd, string key);
     [DllImport("user32.dll")] private static extern bool PostMessage(nint hwnd, uint msg, nint w, nint l);
-    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
-    private static extern nint SendMessageTimeout(nint hwnd, uint msg, nint w, nint l, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(nint hwnd, int id, uint mods, uint vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(nint hwnd, int id);
     [DllImport("kernel32.dll")] private static extern bool GetNamedPipeServerProcessId(SafePipeHandle handle, out int pid);

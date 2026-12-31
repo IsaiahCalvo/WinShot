@@ -1176,8 +1176,10 @@ struct Editor {
     }
     void Device(ID3D11Device* use = nullptr) {
         if (use) { device = use; device->GetImmediateContext(&gpu); }
-        else Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &gpu));
+        else {
+            device = UiGraphics().device;
+            device->GetImmediateContext(&gpu);
+        }
         graphics.Open(device.Get());
         graphics.Text();
         chromeText = ui::Format(graphics, 12);
@@ -4348,7 +4350,15 @@ Editor* OpenEditor(Image image, bool pin, bool show, bool topmost) {
             DestroyWindow(window);
             Check(HRESULT_FROM_WIN32(error ? error : ERROR_INVALID_STATE));
         }
-    } else if (show) ShowWindow(window,SW_SHOW);
+    } else if (show) {
+        // Activating an editor on a non-input desktop can block the UI thread
+        // for two seconds in ShowWindow. Keep foreground behavior on the input desktop.
+        BOOL input = TRUE;
+        DWORD size{};
+        const bool inactive = GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()),
+            UOI_IO,&input,sizeof(input),&size) && !input;
+        ShowWindow(window,inactive ? SW_SHOWNOACTIVATE : SW_SHOW);
+    }
     return result;
 }
 }
@@ -4492,6 +4502,20 @@ HWND OpenImageFile(const wchar_t* path, bool show) {
     }
 #endif
     return OpenEditor(DecodeLocalImage(path),false,show,Settings().editorTopmost!=0)->window;
+}
+void TestWarmEditors() {
+    const Image image{640,360,std::vector<BYTE>(640*360*4,255)};
+    const auto device=UiGraphics().device;
+    for (int i=0;i<6;++i) {
+        const auto start=Now();
+        auto editor=OpenEditor(image,false,true,false);
+        const bool valid=IsWindowVisible(editor->window) && editor->device==device &&
+            (!i || Milliseconds(start)<500);
+        UpdateWindow(editor->window);
+        DestroyWindow(editor->window);
+        if (!valid) Check(E_FAIL);
+    }
+    ReleaseUiGraphics();
 }
 void TestEditorOpenFile(PCWSTR base) {
     const Image input{16,10,std::vector<BYTE>(16*10*4,255)};

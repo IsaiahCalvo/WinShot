@@ -54,13 +54,12 @@ bool PollWgc(WgcStream& stream, Display& display) {
     return true;
 }
 
-ComPtr<ID3D11Texture2D> CaptureWgc(Display& display, UINT timeout) {
+ComPtr<ID3D11Texture2D> CaptureWgc(Display& display, ULONGLONG deadline) {
     auto stream = OpenWgc(display);
-    const auto start = Now();
-    do {
+    while (GetTickCount64()<deadline) {
         if (PollWgc(*stream, display)) return display.snapshot;
-        Sleep(5);
-    } while (Milliseconds(start) < timeout);
+        Sleep(1);
+    }
     Check(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
     return {};
 }

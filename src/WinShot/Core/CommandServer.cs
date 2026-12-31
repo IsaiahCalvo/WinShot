@@ -359,7 +359,7 @@ public sealed class CommandServer : IDisposable
     // half-written command cannot monopolize the pipe or grow ReadLine forever.
     private static async Task<string?> ReadCommandAsync(Stream stream, CancellationToken token, bool worker)
     {
-        int maxChars = 32768 + 5 + (worker ? 1 : 0); // Long path, edit: prefix and optional acknowledgement marker.
+        int maxChars = 32768 + 5 + (worker ? 128 : 0); // Long path plus worker request id and physical bounds.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(1));
         using var reader = new StreamReader(stream, new UTF8Encoding(false, true),

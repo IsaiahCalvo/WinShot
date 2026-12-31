@@ -6,6 +6,8 @@
 #include <dxgi1_5.h>
 #include <wincodec.h>
 #include <algorithm>
+#include <future>
+#include <roapi.h>
 #include <cmath>
 #include <cstring>
 #include <cwchar>
@@ -376,7 +378,9 @@ void TestRotation(ID3D11Device* device, ID3D11DeviceContext* context) {
     }
 }
 
-bool Desktop::Refresh(Display& display, UINT timeout, bool allowWgc) {
+static bool RefreshUntil(Display& display, UINT timeout, bool allowWgc, ULONGLONG deadline) {
+    const auto now=GetTickCount64();
+    if (deadline && timeout) timeout=now>=deadline ? 0 : std::min(timeout,UINT((deadline-now)/(allowWgc ? 2 : 1)));
     HRESULT hr = display.duplicationError;
     if (display.duplication) {
         DXGI_OUTDUPL_FRAME_INFO info{};
@@ -403,14 +407,35 @@ bool Desktop::Refresh(Display& display, UINT timeout, bool allowWgc) {
         if (hr == DXGI_ERROR_ACCESS_LOST) Check(hr);
     }
     if (!allowWgc) Check(hr);
-    display.snapshot = CaptureWgc(display, timeout ? (std::max)(timeout, 500u) : 500u);
+    if (GetTickCount64()>=deadline) Check(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    display.snapshot = CaptureWgc(display, deadline);
     display.backend = "wgc";
     return true;
 }
 
+bool Desktop::Refresh(Display& display, UINT timeout, bool allowWgc) {
+    return RefreshUntil(display,timeout,allowWgc,allowWgc ? GetTickCount64()+std::max(timeout,200u) : 0);
+}
+
 bool Desktop::Freeze(UINT timeout, bool allowWgc) {
-    bool fresh = true;
-    for (auto& display : displays) fresh &= Refresh(display, timeout, allowWgc);
+    if (displays.empty()) Check(DXGI_ERROR_NOT_FOUND);
+    if (displays.size()==1) return Refresh(displays.front(),timeout,allowWgc);
+    // Each output has its own duplication interface. Initialize enables
+    // ID3D11Multithread protection on contexts shared within one adapter.
+    const auto deadline=GetTickCount64()+(allowWgc ? std::max(timeout,200u) : timeout);
+    const auto refresh=[=](Display& display) {
+        return RefreshUntil(display,timeout,allowWgc,deadline);
+    };
+    std::vector<std::future<bool>> workers;
+    for (size_t i=1;i<displays.size();++i) {
+        workers.push_back(std::async(std::launch::async,[&,i] {
+            Check(RoInitialize(RO_INIT_MULTITHREADED));
+            struct Apartment { ~Apartment() { RoUninitialize(); } } apartment;
+            return refresh(displays[i]);
+        }));
+    }
+    bool fresh=refresh(displays.front());
+    for (auto& worker : workers) fresh &= worker.get();
     return fresh;
 }
 

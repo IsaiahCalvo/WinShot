@@ -16,7 +16,7 @@ struct Binding {
 
 // Same order as StartupBindings.RegisterAll: the first claim wins.
 struct Config {
-    bool tray = true;
+    bool tray = true, freeze = true;
     std::vector<Binding> fields {
         {L"HotkeyCaptureRegion", L"capture-area", L"Ctrl+Shift+1"},
         {L"HotkeyCaptureWindow", L"capture-window", L"Ctrl+Shift+8"},
@@ -148,6 +148,11 @@ class Json {
         if (scope == Scope::Root && key == L"ShortcutBindings") {
             for (auto& item : out.shortcuts) item.gesture.clear();
             if (!take(L"null")) object(Scope::Shortcuts, depth);
+            return;
+        }
+        if (scope == Scope::Root && key == L"FreezeScreen") {
+            out.freeze = take(L"true");
+            if (!out.freeze && !take(L"false")) throw Invalid{};
             return;
         }
         if (scope == Scope::Root && key == L"ShowTrayIcon") {

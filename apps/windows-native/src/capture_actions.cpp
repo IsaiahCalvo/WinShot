@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <deque>
+#include <future>
 #include <optional>
 #include <shlwapi.h>
 #include <thread>
@@ -399,6 +401,7 @@ struct Card {
     ui::RoundedFrame frame;
     std::wstring recording;
     std::wstring savedFile, shellFile;
+    std::shared_ptr<int> pendingSave;
     std::shared_ptr<FileShare> share;
     ComPtr<ID3D11Device> device;
     Graphics graphics;
@@ -619,7 +622,7 @@ struct Card {
         }
         else if (recording.empty() && id>=RotateRightId && id<=FlipVerticalId) {
             image=TransformCard(image,id);
-            savedFile.clear(); shellFile.clear();
+            pendingSave.reset(); savedFile.clear(); shellFile.clear();
             Refresh(window);
         }
         else if (!recording.empty()) {
@@ -652,7 +655,7 @@ struct Card {
             imageEditor=EditCardImage(image,mode,[this,window,alive=std::weak_ptr<int>(editLifetime)](Image applied) {
                 if (!alive.lock()) return;
                 image=std::move(applied);
-                savedFile.clear(); shellFile.clear();
+                pendingSave.reset(); savedFile.clear(); shellFile.clear();
                 ResetHover();
                 Sync(window);
                 imageEditor=nullptr;
@@ -670,6 +673,7 @@ struct Card {
             auto path=id==SaveId ? SaveCardImage(window,image) : SaveImageDialog(window,image,false,saveHook);
             if (!path.empty()) {
                 if (id==SaveAsId) RememberLocalFile(path);
+                pendingSave.reset();
                 savedFile=std::move(path);
             }
         }
@@ -1128,7 +1132,7 @@ HMONITOR CardMonitor(bool active,HWND foreground,POINT pointer) {
     if (foreground) return MonitorFromWindow(foreground,MONITOR_DEFAULTTONEAREST);
     return MonitorFromPoint(pointer,MONITOR_DEFAULTTONEAREST);
 }
-void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstring recording = {},
+HWND OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstring recording = {},
     HWND foreground=nullptr, std::wstring savedFile={}, std::wstring shellFile={}) {
     const auto instance = CardWindowClass();
     auto card = std::make_unique<Card>();
@@ -1147,10 +1151,12 @@ void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstrin
         const auto& p = card->image.pixels;
         AddColor(RecentColors(), DWORD(p[2])<<16 | DWORD(p[1])<<8 | p[0]);
     }
-    Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-        nullptr, 0, D3D11_SDK_VERSION, &card->device, nullptr, nullptr));
-    card->graphics.Open(card->device.Get());
-    card->graphics.Text();
+    auto& cache=UiGraphics();
+    card->device=cache.device;
+    card->graphics.draw=cache.card.draw;
+    card->graphics.brush=cache.card.brush;
+    card->graphics.text=cache.card.text;
+    card->graphics.label=cache.card.label;
     POINT point{};
     GetCursorPos(&point);
     MONITORINFO monitor{sizeof(monitor)};
@@ -1186,6 +1192,7 @@ void OpenCard(Image image, bool color = false, HWND owner = nullptr, std::wstrin
         }
     }
     catch (...) { DestroyWindow(window); throw; }
+    return window;
 }
 bool WriteFileAtomically(const wchar_t* path, const std::uint8_t* data, size_t size, bool replace=true) {
     GUID id{};
@@ -1280,6 +1287,21 @@ void TestPrintFit() {
     if (!EqualRect(&landscape,&expectedLandscape) || !EqualRect(&portrait,&expectedPortrait)) Check(E_FAIL);
 }
 void QuickAccess(Image image) { OpenCard(std::move(image)); }
+void TestWarmCards() {
+    const Image image{320,200,std::vector<BYTE>(320*200*4,255)};
+    const auto device=UiGraphics().device;
+    const auto context=UiGraphics().card.draw;
+    for (int i=0;i<4;++i) {
+        auto start=Now();
+        auto hwnd=OpenCard(image);
+        auto card=reinterpret_cast<Card*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+        const bool valid=IsWindowVisible(hwnd) && card && card->device==device &&
+            card->graphics.draw==context && (!i || Milliseconds(start)<250);
+        DestroyWindow(hwnd);
+        if (!valid) Check(E_FAIL);
+    }
+    ReleaseUiGraphics();
+}
 void RecordingCard(Image preview,const std::wstring& path) { OpenCard(std::move(preview),false,nullptr,path); }
 PCWSTR ScreenshotExtension(unsigned format) {
     constexpr PCWSTR extensions[]{L".png",L".bmp",L".webp",L".jpg"};
@@ -1322,10 +1344,10 @@ static std::vector<BYTE> EncodeScreenshot(const Image& image,ImageFormat format)
     return bytes;
 }
 static std::wstring ExportScreenshot(const NativeSettings& settings,const Image& image,SYSTEMTIME time,
-    unsigned* counter=nullptr,HWND foreground=nullptr) {
+    unsigned* counter=nullptr,HWND foreground=nullptr,const std::wstring* preparedName=nullptr) {
     const auto format=EffectiveImageFormat(settings.imageFormat);
     const auto extension=ScreenshotExtension(unsigned(format));
-    const auto name=counter ? CaptureFilename(settings.name,L"capture",L"",time,counter) :
+    const auto name=preparedName ? *preparedName : counter ? CaptureFilename(settings.name,L"capture",L"",time,counter) :
         CaptureFilenameForSave(settings.name,L"capture",L"",time,foreground);
     const auto bytes=EncodeScreenshot(image,format);
     for (unsigned suffix=1;suffix<10000;++suffix) {
@@ -1604,12 +1626,112 @@ void ApplyCaptureOverride(NativeSettings& options,unsigned then) {
     options.screenshot = {bool(then & PostCard), bool(then & PostCopy), bool(then & PostSave), bool(then & PostEdit)};
     options.screenshotPin = bool(then & PostPin);
 }
+namespace {
+// The UI owns the queue and all HWND state. Only the front job runs, so a
+// second capture cannot overtake the first clipboard, file or history write.
+struct ScreenshotJob {
+    NativeSettings options;
+    Image image;
+    HWND owner{},card{};
+    std::weak_ptr<int> original;
+    SYSTEMTIME time{};
+    std::wstring name,path;
+    bool copied{},failed{},chooseFolder{};
+    std::future<void> work;
+
+    void Persist() {
+        Check(RoInitialize(RO_INIT_MULTITHREADED));
+        struct Apartment { ~Apartment() { RoUninitialize(); } } apartment;
+        if (options.screenshot[1]) {
+            try { CopyImage(owner,image); copied=true; }
+            catch (...) { failed=true; }
+        }
+        if (!options.screenshot[2]) return;
+        if (options.folder.empty()) options.folder=DefaultExportFolder();
+        try { path=ExportScreenshot(options,image,time,nullptr,nullptr,&name); }
+        catch (HRESULT error) {
+            if (error!=HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND) && error!=HRESULT_FROM_WIN32(ERROR_DIRECTORY) &&
+                error!=E_ACCESSDENIED && error!=HRESULT_FROM_WIN32(ERROR_WRITE_PROTECT) &&
+                error!=HRESULT_FROM_WIN32(ERROR_INVALID_DRIVE)) throw;
+            chooseFolder=true;
+            return;
+        }
+        RememberSavedCapture(options,path);
+    }
+    void Complete(bool latest) {
+        if (chooseFolder) {
+            auto prompt=options;
+            prompt.askForName=1;
+            prompt.folder=DefaultExportFolder();
+            path=SaveImageDialog(owner,image,false,nullptr,name,&prompt);
+            if (!path.empty()) RememberSavedCapture(options,path);
+        }
+        if (!path.empty()) {
+            if (!original.expired() && IsWindow(card)) {
+                auto state=reinterpret_cast<Card*>(GetWindowLongPtrW(card,GWLP_USERDATA));
+                if (state && state->pendingSave==original.lock()) state->savedFile=path;
+            }
+            if (latest) { lastScreenshotPath=path; lastScreenshot={}; }
+        }
+        if (copied) NotifyCapture(owner,options.notifyCopy,L"Image copied to the clipboard.");
+        if (!path.empty()) NotifyCapture(owner,options.notifySave,L"Screenshot saved.");
+        if (failed) ShowToast(L"One or more after-capture actions could not finish.");
+    }
+};
+thread_local std::deque<std::unique_ptr<ScreenshotJob>> saves;
+thread_local UINT_PTR saveTimer{};
+void CALLBACK PollScreenshotJobs(HWND,UINT,UINT_PTR,DWORD) { DrainScreenshotJobs(false); }
+void StartSave(ScreenshotJob& job) {
+    try { job.work=std::async(std::launch::async,[&job]{ job.Persist(); }); }
+    catch (...) { job.failed=true; }
+}
+}
+void DrainScreenshotJobs(bool wait) {
+    while (!saves.empty()) {
+        auto& work=saves.front()->work;
+        if (!wait && work.valid() && work.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return;
+        if (work.valid()) try { work.get(); } catch (...) { saves.front()->failed=true; }
+        auto job=std::move(saves.front());
+        saves.pop_front();
+        if (!saves.empty()) StartSave(*saves.front());
+        try { job->Complete(saves.empty()); }
+        catch (...) { OutputDebugStringW(L"WinShot X: screenshot completion failed\n"); }
+    }
+    if (saveTimer) { KillTimer(nullptr,saveTimer); saveTimer=0; }
+}
 void FinishScreenshot(HWND owner,Image image,unsigned then,HWND foreground) {
     auto options=Settings();
     ApplyCaptureOverride(options,then);
     PlayShutter(owner);
     bool failed{};
     const auto run=[&](auto&& action) { try { action(); } catch (...) { failed=true; } };
+    if (options.screenshot[0] && !options.askForName && (options.screenshot[1] || options.screenshot[2])) {
+        if (saves.size()>=4) DrainScreenshotJobs(true);
+        auto job=std::make_unique<ScreenshotJob>();
+        job->owner=owner;
+        job->options=options;
+        GetLocalTime(&job->time);
+        if (options.screenshot[2])
+            job->name=CaptureFilenameForSave(options.name,L"capture",L"",job->time,foreground);
+        run([&] {
+            job->card=OpenCard(image,false,owner,{},foreground);
+            auto state=reinterpret_cast<Card*>(GetWindowLongPtrW(job->card,GWLP_USERDATA));
+            state->pendingSave=std::make_shared<int>(0);
+            job->original=state->pendingSave;
+        });
+        lastScreenshotPath.clear();
+        lastScreenshot=image;
+        job->image=std::move(image);
+        saves.push_back(std::move(job));
+        if (saves.size()==1) StartSave(*saves.front());
+        if (!saveTimer) saveTimer=SetTimer(nullptr,0,16,PollScreenshotJobs);
+        run([&] { PinScreenshot(lastScreenshot,options.screenshotPin!=0); });
+        if (options.screenshot[3]) run([&] { Edit(lastScreenshot); });
+        if (!saveTimer) DrainScreenshotJobs(true);
+        if (failed) ShowToast(L"One or more after-capture actions could not finish.");
+        return;
+    }
+    DrainScreenshotJobs(true);
     if (options.screenshot[1]) run([&] {
         CopyImage(owner,image);
         NotifyCapture(owner,options.notifyCopy,L"Image copied to the clipboard.");
@@ -2248,6 +2370,23 @@ void TestCardSave(PCWSTR base) {
     SaveCardImage(owner.value,replacement);
     if (DecodeLocalImage(first.c_str()).pixels!=image.pixels ||
         DecodeLocalImage(second.c_str()).pixels!=replacement.pixels) Check(E_FAIL);
+
+    // Two cards must be usable before the save completions are pumped. Closing
+    // the first must neither cancel its save nor bind its path to the next card.
+    if (!DeleteFileW(first.c_str()) || !DeleteFileW(second.c_str())) Check(E_FAIL);
+    Settings().playSounds=false;
+    Settings().notifySave=0;
+    FinishScreenshot(owner.value,image,PostCard|PostSave);
+    FinishScreenshot(owner.value,replacement,PostCard|PostSave);
+    if (saves.size()!=2 || !IsWindowVisible(saves.front()->card) || !IsWindowVisible(saves.back()->card)) Check(E_FAIL);
+    DestroyWindow(saves.front()->card);
+    const auto remaining=saves.back()->card;
+    DrainScreenshotJobs(true);
+    auto state=reinterpret_cast<Card*>(GetWindowLongPtrW(remaining,GWLP_USERDATA));
+    const bool linked=state && state->savedFile==second && lastScreenshotPath==second;
+    DestroyWindow(remaining);
+    if (!linked || DecodeLocalImage(first.c_str()).pixels!=image.pixels ||
+        DecodeLocalImage(second.c_str()).pixels!=replacement.pixels) Check(E_FAIL);
 }
 void TestCombinedCaptureWindows(PCWSTR base,PCWSTR recording,bool still) {
     const auto folder=std::wstring(base)+L".combined";
@@ -2273,7 +2412,7 @@ void TestCombinedCaptureWindows(PCWSTR base,PCWSTR recording,bool still) {
     WriteSettingsFile(ini,options);
     Settings()=ReadSettingsFile(ini);
     const Image image{2,1,{1,2,3,255,4,5,6,255}};
-    if (still) FinishScreenshot(nullptr,image);
+    if (still) { FinishScreenshot(nullptr,image); DrainScreenshotJobs(true); }
     else FinishRecording(nullptr,recording,recording);
     struct Windows {
         unsigned card{}, editor{}, pin{};
@@ -2346,7 +2485,7 @@ int TestCaptureClipboard(PCWSTR base,PCWSTR recording,unsigned control) {
     const auto desktop=CreateDesktopW(L"Clipboard",nullptr,nullptr,0,GENERIC_ALL,nullptr);
     if (!desktop || !SetThreadDesktop(desktop)) return 3;
     if (FAILED(RoInitialize(RO_INIT_SINGLETHREADED))) return 4;
-    struct Apartment { ~Apartment() { RoUninitialize(); } } apartment;
+    struct Apartment { ~Apartment() { DrainScreenshotJobs(true); ReleaseUiGraphics(); RoUninitialize(); } } apartment;
     const auto owner=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,0,0,nullptr,nullptr,nullptr,nullptr);
     if (!owner) return 5;
     const auto ini=std::wstring(base)+L".clipboard.ini";

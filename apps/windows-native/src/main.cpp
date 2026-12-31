@@ -1,4 +1,5 @@
 #include "native.hpp"
+#include "graphics.hpp"
 #include "recorder_camera.hpp"
 #include <roapi.h>
 #include <cwchar>
@@ -31,7 +32,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (test || webcam || visual || parity || edit || !editUri.empty()) {
             SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             if (SUCCEEDED(RoInitialize(RO_INIT_MULTITHREADED))) {
-                struct Apartment { ~Apartment() { RoUninitialize(); } } apartment;
+                struct Apartment { ~Apartment() { ws::DrainScreenshotJobs(true); ws::ReleaseUiGraphics(); RoUninitialize(); } } apartment;
                 if (test) code = ws::SelfTest(argv[2], argv[3]);
                 else if (webcam) code = ws::ProbeCamera();
                 else if (parity) { ws::RenderParityProof(argv[2]); code=0; }

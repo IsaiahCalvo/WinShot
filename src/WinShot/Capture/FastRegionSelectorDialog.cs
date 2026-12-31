@@ -375,6 +375,8 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         Park();
     }
 
+    internal HostFrame? InitialFrame { private get; set; }
+
     /// <param name="hint">Instructional pill shown until the first mouse-down. Empty for the
     /// screenshot flows, which have their own onboarding; the recording flow passes one
     /// because its selector is the only thing on screen when a take is being framed.</param>
@@ -442,10 +444,12 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         DisposeFrozen();
         // Measurement scans entire rows and columns. Color mode requires an
         // independently fresh layered grab. Both keep their dedicated sources.
-        _gpu = SelectorFreeze.TryGpuGrab(_options.FreezeScreen && mode is SelectorMode.Area or SelectorMode.Window);
-        _frozen = UsesGpu ? null : mode == SelectorMode.Color
+        var host = _options.FreezeScreen ? InitialFrame?.Read(_vs) : null;
+        InitialFrame = null;
+        _gpu = SelectorFreeze.TryGpuGrab(host is null && _options.FreezeScreen && mode is SelectorMode.Area or SelectorMode.Window);
+        _frozen = host ?? (UsesGpu ? null : mode == SelectorMode.Color
             ? CaptureService.TryCaptureFreshColorFrame(_vs)
-            : SelectorFreeze.TryGrabBeforeShow(_options.FreezeScreen);
+            : SelectorFreeze.TryGrabBeforeShow(_options.FreezeScreen));
         SelectorEntry entry = SelectorFreeze.ChooseEntry(_options.FreezeScreen, UsesGpu || _frozen is not null);
         // Snapshot every snappable HWND rect BEFORE our own overlay windows go up, so the
         // list can never contain the selector itself (pooled surfaces are hidden here, and
@@ -4032,6 +4036,11 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                 new SD.Rectangle(virtualRect.X + _vs.X, virtualRect.Y + _vs.Y, virtualRect.Width, virtualRect.Height));
 
         Complete(WF.DialogResult.OK);
+    }
+
+    internal void Cancel()
+    {
+        if (_completion is not null && !_sessionEnded) Complete(WF.DialogResult.Cancel);
     }
 
     private void Complete(WF.DialogResult result)

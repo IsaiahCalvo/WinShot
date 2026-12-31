@@ -17,6 +17,9 @@ public static class WindowEnumerator
     private const int DwmwaExtendedFrameBounds = 9;
     private const int DwmwaCloaked = 14;
 
+    [DllImport("user32.dll")]
+    private static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint key, out byte alpha, out uint flags);
+
     private const int GaRoot = 2;
 
     private const int GwlExStyle = -20;
@@ -55,7 +58,7 @@ public static class WindowEnumerator
             if (exclude is not null && exclude.Contains(hwnd)) return true;
             // A visible flyout can have no caption or explicit window region.
             if (!IsCapturableWindow(hwnd) || FrameBoundsOf(hwnd) is not Rectangle bounds ||
-                bounds.Width < 30 || bounds.Height < 30)
+                bounds.Width < 20 || bounds.Height < 16)
                 return true;
 
             const int capacity = 256;
@@ -256,7 +259,8 @@ public static class WindowEnumerator
             return false;
 
         long exStyle = GetWindowLongPtr(hwnd, GwlExStyle).ToInt64();
-        if ((exStyle & WsExTransparent) != 0 && (exStyle & WsExLayered) != 0)
+        if ((exStyle & WsExLayered) != 0 && ((exStyle & WsExTransparent) != 0 ||
+            (GetLayeredWindowAttributes(hwnd, out _, out byte alpha, out uint flags) && (flags & 2) != 0 && alpha == 0)))
             return false;
 
         const string shellTitle = "Program Manager";

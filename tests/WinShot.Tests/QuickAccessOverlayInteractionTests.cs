@@ -85,7 +85,10 @@ public class QuickAccessOverlayInteractionTests
             int height = (int)Math.Round(27 * scale);
             int glyph = Math.Max(14, (int)Math.Round(height * 0.52));
             Assert.Equal(new SD.Size((int)Math.Round(78 * scale), height), copy.Bounds.Size);
-            Assert.Equal(new SD.Size(glyph, glyph), copy.IconSize);
+            Assert.Equal(glyph, FastQuickActionsWindow.CopyGlyphSize(copy.Bounds.Height));
+            var animator = Assert.IsType<MorphIconAnimator>(typeof(FastQuickActionsWindow)
+                .GetField("_copyIcon", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(overlay));
+            Assert.Equal(MorphIcon.QuickCopy, animator.Icon);
             Assert.Equal(7f, copy.LabelFontSize);
 
             // The actual HWND must confirm the original layout on a scaled display.

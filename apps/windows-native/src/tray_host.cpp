@@ -1,6 +1,9 @@
 #include "chrome.hpp"
 #include "settings.hpp"
 #include <cwctype>
+#include <wtsapi32.h>
+#include <utility>
+#pragma comment(lib,"wtsapi32.lib")
 #include <iterator>
 #include <shellapi.h>
 #include <sddl.h>
@@ -14,6 +17,20 @@ namespace ws {
 namespace {
 constexpr UINT TrayEvent = WM_APP + 1;
 constexpr UINT TrayId = 1;
+constexpr UINT DrainReplacement = WM_APP+8;
+constexpr UINT_PTR IdleGraphics = 0x7ffffff0;
+constexpr UINT IdleMs = 8000;
+bool HasCaptureWindows() {
+    bool active=false;
+    EnumThreadWindows(GetCurrentThreadId(),[](HWND hwnd,LPARAM data)->BOOL {
+        wchar_t name[80]{};
+        GetClassNameW(hwnd,name,int(std::size(name)));
+        if (wcscmp(name,L"WinShotX.Native.Editor") && wcscmp(name,L"WinShotX.Native.CaptureCard")) return TRUE;
+        *reinterpret_cast<bool*>(data)=true;
+        return FALSE;
+    },reinterpret_cast<LPARAM>(&active));
+    return active;
+}
 struct StartupTrace {
     // Keep the wire layout in sync with bench-native.ps1.
     struct Phase { double milliseconds; uint64_t modules; };
@@ -144,6 +161,35 @@ struct Tray {
     UINT restartMessage{};
     bool busy{}, probe{}, quit{}, apartment{}, iconAdded{}, restartPending{};
     std::unique_ptr<Desktop> desktop;
+    SelectorDispatch selector;
+    CaptureCommand replacement{};
+    bool stale{};
+    void Invalidate() {
+        stale=true;
+        selector.interrupted=true;
+        if (!busy && !recording.controls) desktop.reset();
+        // Sent broadcasts can run inside GetMessage without returning a queued
+        // message. Wake the modal selector so it observes the interruption.
+        if (busy && window) PostMessageW(window,WM_NULL,0,0);
+    }
+    void ReleaseIdle() {
+        if (busy || recording.controls || HasCaptureWindows()) return;
+        if (window) KillTimer(window,IdleGraphics);
+        desktop.reset();
+        ReleaseUiGraphics();
+        // Match the resident host: discard cold pages only after the windows,
+        // snapshots and cached GPU readback resources have been released.
+        HEAP_OPTIMIZE_RESOURCES_INFORMATION optimize{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,0};
+        HeapSetInformation(nullptr,HeapOptimizeResources,&optimize,sizeof(optimize));
+        SetProcessWorkingSetSizeEx(GetCurrentProcess(),SIZE_T(-1),SIZE_T(-1),0);
+    }
+    void FinishDispatch() {
+        busy=false;
+        if (stale && !recording.controls) desktop.reset();
+        if (!window || quit) return;
+        SetTimer(window,IdleGraphics,IdleMs,nullptr);
+        if (replacement.action!=Action::None) PostMessageW(window,DrainReplacement,0,0);
+    }
     bool hotkeys[std::size(Commands)]{};
     NativeSettings options;
     RECT previous{};
@@ -152,9 +198,12 @@ struct Tray {
     std::vector<std::pair<UINT_PTR,CaptureCommand>> scheduled;
     UINT_PTR nextTimer{};
     ~Tray() {
+        DrainScreenshotJobs(true);
+        ReleaseUiGraphics();
         for (UINT i = 0; i < std::size(Commands); ++i)
             if (hotkeys[i]) UnregisterHotKey(nullptr, i + 1);
         if (window) {
+            WTSUnRegisterSessionNotification(window);
             RemovePropW(window,L"WinShotX.BalloonVisible");
             RemovePropW(window,L"WinShotX.LastShutter");
             if (iconAdded) Shell_NotifyIconW(NIM_DELETE, &icon);
@@ -337,7 +386,13 @@ struct Tray {
             return;
         }
         if (action == Action::Exit) { quit = true; PostQuitMessage(0); return; }
-        if (action == Action::None || busy || probe) return;
+        if (action == Action::None || probe) return;
+        if (busy) {
+            replacement=command;
+            selector.interrupted=true;
+            return;
+        }
+        replacement={};
         if (action == Action::TogglePins) { TogglePins(); return; }
         if (action == Action::ClosePins) { ClosePins(); return; }
         if (action==Action::SelfTimer && !command.delay)
@@ -349,6 +404,8 @@ struct Tray {
             return;
         }
         busy = true;
+        struct Finish { Tray& tray; ~Finish() { tray.FinishDispatch(); } } finish{*this};
+        selector={window,false};
         CloseFeedback();
         try {
             if (InputDesktopBlocked()) throw HRESULT{E_ACCESSDENIED};
@@ -358,19 +415,16 @@ struct Tray {
             }
             if (action==Action::PinLast) {
                 PinLastCapture();
-                busy=false;
                 return;
             }
             if (action==Action::LoadClipboard) {
                 auto image=ReadClipboardImage(window);
                 if (image.pixels.empty()) Error(L"The clipboard has no image.");
                 else Edit(std::move(image));
-                busy=false;
                 return;
             }
             if (action == Action::History) {
                 ShowHistory(window);
-                busy = false;
                 return;
             }
             if (action == Action::Settings) {
@@ -401,11 +455,11 @@ struct Tray {
                         if (menu) { DestroyMenu(menu); menu = nullptr; }
                     }
                 }
-                busy = false;
                 return;
             }
             const auto foreground=GetForegroundWindow();
             const DesktopIcons icons(Settings().hideDesktopIcons);
+            if (stale) { desktop.reset(); stale=false; }
             UINT wait{};
             if (!desktop) {
                 auto next = std::make_unique<Desktop>();
@@ -415,10 +469,12 @@ struct Tray {
             }
             if (action==Action::TimedFullscreen || !IsRectEmpty(&command.area)) wait = 80;
             try { desktop->Freeze(wait, true); }
-            catch (...) {
+            catch (HRESULT error) {
+                if (error==HRESULT_FROM_WIN32(ERROR_TIMEOUT)) throw;
                 desktop->Initialize();
                 desktop->Freeze(200, true);
             }
+            if (selector.interrupted || stale) return;
             Selection selection;
             if (action==Action::Fullscreen || action==Action::TimedFullscreen) selection={desktop->bounds,action};
             else if (!IsRectEmpty(&command.area)) selection={command.area,Action::Region};
@@ -427,7 +483,7 @@ struct Tray {
                 if (!IsRectEmpty(&region)) selection={region,Action::Region};
                 else Error(L"No previous capture region is available on this desktop.");
             } else {
-                selection=Select(*desktop,action,PreviousRegion(previous,desktop->bounds));
+                selection=Select(*desktop,action,PreviousRegion(previous,desktop->bounds),&selector);
                 if (selection.action!=Action::None && action!=Action::Color) previous=selection.area;
                 if (command.delay && selection.action!=Action::None) {
                     command.area=selection.area;
@@ -435,17 +491,17 @@ struct Tray {
                     selection={};
                 }
             }
+            if (selector.interrupted || stale) return;
             if (selection.action!=Action::None && !selection.keepSnapshot && !Settings().freezeScreen && !selection.window &&
                 (action==Action::Region || action==Action::All || action==Action::Ocr || action==Action::Window)) {
                 Check(DwmFlush());
                 desktop->Freeze(200,true);
             }
             if (selection.window && !selection.keepSnapshot) {
-                // The chosen window is now in front: read the screen again so overlapping windows are not in its image.
-                DwmFlush();
-                Sleep(150);
+                // Alt-click only. Wait for composition and the next frame.
+                struct Restore { HWND hwnd; ~Restore() { if (IsWindow(hwnd)) SetForegroundWindow(hwnd); } } restore{selection.interrupted};
+                Check(DwmFlush());
                 desktop->Freeze(200,true);
-                if (IsWindow(selection.interrupted)) SetForegroundWindow(selection.interrupted);
             }
             const auto screenshot=[&] {
                 const auto& options=Settings();
@@ -505,7 +561,11 @@ struct Tray {
             case Action::Edit: Edit(screenshot()); break;
             case Action::Save: SaveFlatImage(window,screenshot()); break;
             case Action::Pin: Pin(screenshot()); break;
-            default: FinishScreenshot(window,screenshot(),command.then,foreground); break;
+            default:
+                if (command.then ? (command.then & PostCard)!=0 : Settings().screenshot[0])
+                    UiGraphics(desktop->displays.front().device.Get());
+                FinishScreenshot(window,screenshot(),command.then,foreground);
+                break;
             }
         } catch (HRESULT error) {
             desktop.reset();
@@ -518,7 +578,6 @@ struct Tray {
             desktop.reset();
             Error(L"Capture could not finish. Check display access, clipboard availability, and installed OCR languages.");
         }
-        busy = false;
     }
 };
 
@@ -560,7 +619,12 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
     if (!tray) return DefWindowProcW(hwnd, message, wp, lp);
+    if (message==DrainReplacement) {
+        if (!tray->busy) tray->Dispatch(std::exchange(tray->replacement,CaptureCommand{}));
+        return 0;
+    }
     if (message == WM_TIMER) {
+        if (wp==IdleGraphics) { tray->ReleaseIdle(); return 0; }
         tray->Dispatch(tray->Expire(wp));
         return 0;
     }
@@ -640,7 +704,9 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (message == tray->restartMessage) { tray->RestoreIcon(); return 0; }
-    if (message == WM_DISPLAYCHANGE && !tray->busy) tray->desktop.reset();
+    if (message==WM_DISPLAYCHANGE || (message==WM_WTSSESSION_CHANGE && wp==WTS_SESSION_UNLOCK) ||
+        (message==WM_POWERBROADCAST && (wp==PBT_APMRESUMEAUTOMATIC || wp==PBT_APMRESUMESUSPEND)))
+        tray->Invalidate();
     if (message == WM_CLOSE) { tray->Dispatch(Action::Exit); return 0; }
     return DefWindowProcW(hwnd, message, wp, lp);
 }
@@ -752,6 +818,28 @@ void NotifyCapture(HWND host,unsigned style,PCWSTR message) {
     ShowToast(message);
 }
 
+void TestCaptureDispatch() {
+    Tray tray;
+    tray.busy=true;
+    tray.desktop=std::make_unique<Desktop>();
+    tray.desktop->displays.emplace_back();
+    for (int i=0;i<50;++i) {
+        tray.selector.interrupted=false;
+        tray.Dispatch(Action::Region);
+        tray.Dispatch(Action::Window);
+        if (!tray.selector.interrupted || tray.replacement.action!=Action::Window) Check(E_FAIL);
+    }
+    tray.ReleaseIdle();
+    if (!tray.desktop) Check(E_FAIL);
+    tray.Invalidate();
+    if (!tray.stale || !tray.desktop) Check(E_FAIL);
+    tray.FinishDispatch();
+    if (tray.desktop) Check(E_FAIL);
+    tray.desktop=std::make_unique<Desktop>();
+    UiGraphics();
+    tray.ReleaseIdle();
+    if (tray.desktop || uiGraphicsCache.device || uiGraphicsCache.card.draw) Check(E_FAIL);
+}
 void TestSelfTimer(PCWSTR base) {
     const auto path=std::wstring(base)+L".self-timer.ini";
     struct Restore {
@@ -970,6 +1058,7 @@ int RunTray(CaptureCommand initial, const wchar_t* readyEvent, bool probe, Clock
     tray.window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, className, L"WinShot X", WS_POPUP,
         0, 0, 0, 0, nullptr, nullptr, instance, &tray);
     if (!tray.window) return 4;
+    WTSRegisterSessionNotification(tray.window,NOTIFY_FOR_THIS_SESSION);
     SetAppWindowIcons(tray.window);
     trace.Mark(StartupTrace::Window);
     tray.PrepareIcon();

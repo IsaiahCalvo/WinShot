@@ -143,6 +143,8 @@ internal sealed class LiveScreenColorPicker : IDisposable
         return false;
     }
 
+    internal void Cancel() => Finish(new Pick(true, null));
+
     private void Finish(Pick result)
     {
         if (_completion is not { } completion)

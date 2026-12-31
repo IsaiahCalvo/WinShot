@@ -3,6 +3,10 @@
 #include <appmodel.h>
 #include <shellapi.h>
 #include <deque>
+#include <algorithm>
+#include <wtsapi32.h>
+#include "FrozenFrame.h"
+#pragma comment(lib, "wtsapi32.lib")
 #include "Keys.h"
 #include "Pipe.h"
 
@@ -130,7 +134,7 @@ int startManagedTray(const vector<wstring>& commands) {
 }
 
 constexpr UINT TrayMessage = WM_APP + 1;
-enum Timer : UINT_PTR { Reload = 1, RetryWorker, ReadTimeout, RetryTray, RetryWatch, TrimWorkingSet };
+enum Timer : UINT_PTR { Reload = 1, RetryWorker, ReadTimeout, RetryTray, RetryWatch, TrimWorkingSet, RetryKeys };
 const struct { const wchar_t* text; const wchar_t* command; } menuItems[] = {
     {L"Capture Region", L"capture-area"}, {L"Capture Window", L"capture-window"},
     {L"Capture Fullscreen", L"capture-fullscreen"}, {L"Scrolling Capture", L"scrolling"},
@@ -156,12 +160,14 @@ class Host {
     HostPipe input;
     WorkerDelivery delivery;
     wstring settingsPath, workerExe, workerPipe;
-    std::deque<wstring> pending;
-    ULONGLONG deadline{};
+    std::deque<WorkerRequest> pending;
+    ULONGLONG ackDeadline{};
+    bool freezeEnabled = true, watchingSession = false;
+    UINT retries{};
     bool closing = false, trayVisible = false, wantTray = false, packaged = false;
     UINT taskbarCreated{};
     NOTIFYICONDATAW icon{};
-    vector<const wchar_t*> actions;
+    vector<Hotkey> registered;
     vector<Hotkey> configuredKeys;
 
     void tray(bool visible) {
@@ -204,8 +210,51 @@ class Host {
         if (item && item <= ARRAYSIZE(menuItems)) dispatch(menuItems[item - 1].command);
     }
     void unbind() {
-        for (int id = 1; id <= static_cast<int>(actions.size()); ++id) UnregisterHotKey(window, id);
-        actions.clear();
+        KillTimer(window, RetryKeys);
+        for (size_t i=0; i<registered.size(); ++i)
+            if (registered[i].action) UnregisterHotKey(window, static_cast<int>(i+1));
+        registered.clear();
+    }
+    void reconcile(bool restart = true) {
+        KillTimer(window, RetryKeys);
+        if (closing) return;
+        if (restart) retries = 0;
+        auto sameGesture = [](const Hotkey& a, const Hotkey& b) {
+            return a.key == b.key && a.modifiers == b.modifiers;
+        };
+        for (size_t i=0; i<registered.size(); ++i) {
+            auto& live = registered[i];
+            if (!live.action) continue;
+            auto wanted = std::find_if(configuredKeys.begin(),configuredKeys.end(),
+                [&](auto& key){ return sameGesture(key,live); });
+            if (wanted!=configuredKeys.end()) live.action = wanted->action;
+            else {
+                UnregisterHotKey(window,static_cast<int>(i+1));
+                live = {};
+            }
+        }
+        bool failed = false;
+        for (const auto& key : configuredKeys) {
+            if (std::any_of(registered.begin(),registered.end(),
+                [&](auto& live){ return live.action && sameGesture(live,key); })) continue;
+            size_t i = 0;
+            while (i<registered.size() && registered[i].action) ++i;
+            if (!RegisterHotKey(window,static_cast<int>(i+1),key.modifiers,key.key)) {
+                failed = true;
+                continue;
+            }
+            if (i==registered.size()) registered.push_back(key);
+            else registered[i] = key;
+        }
+        // Only unresolved shortcuts need unlock notifications. Avoid the
+        // session service connection in the normal, fully registered host.
+        if (failed && !watchingSession)
+            watchingSession = WTSRegisterSessionNotification(window,NOTIFY_FOR_THIS_SESSION)!=FALSE;
+        else if (!failed && watchingSession) {
+            WTSUnRegisterSessionNotification(window);
+            watchingSession = false;
+        }
+        if (failed && retries<5) SetTimer(window,RetryKeys,500u << retries++,nullptr);
     }
     void reload(bool initial) {
         settings::Config config;
@@ -225,15 +274,9 @@ class Host {
                 if (vk) keys.push_back({mods, vk, binding.action});
             }
         }
-        // The worker may save its capture settings while exiting. Keep the
-        // existing registrations live when their gestures have not changed.
-        if (keys != configuredKeys) {
-            unbind();
-            for (const auto& key : keys)
-                if (RegisterHotKey(window, static_cast<int>(actions.size()) + 1, key.modifiers, key.key))
-                    actions.push_back(key.action);
-            configuredKeys = std::move(keys);
-        }
+        configuredKeys = std::move(keys);
+        reconcile();
+        freezeEnabled = config.freeze;
         wantTray = config.tray && env(L"WINSHOT_NO_TRAY") != L"1";
         tray(wantTray);
     }
@@ -259,7 +302,7 @@ class Host {
         SetTimer(window, TrimWorkingSet, 1000, nullptr);
     }
     bool retryDelivery() {
-        if (GetTickCount64() < deadline) {
+        if (GetTickCount64() < pending.front().deadline) {
             SetTimer(window, RetryWorker, 15, nullptr);
             return true;
         }
@@ -270,11 +313,15 @@ class Host {
         KillTimer(window, RetryWorker);
         if (delivery.active()) return;
         while (!pending.empty()) {
-            const auto& cmd = pending.front();
+            auto& request = pending.front();
+            if (GetTickCount64() >= request.deadline) { pending.pop_front(); continue; }
             if (child && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) childExited();
-            DWORD error = delivery.start(workerPipe, cmd);
-            if (error == ERROR_SUCCESS) return;
-            if (!child && !closing && error == ERROR_FILE_NOT_FOUND && GetTickCount64() < deadline) {
+            DWORD error = delivery.start(workerPipe, request.command, request.header);
+            if (error == ERROR_SUCCESS) {
+                ackDeadline = (std::min)(request.deadline,GetTickCount64()+750);
+                return;
+            }
+            if (!child && !closing && error == ERROR_FILE_NOT_FOUND && GetTickCount64() < pending.front().deadline) {
                 if (!spawn()) OutputDebugStringW(L"Could not launch WinShot worker\n");
             }
             if (child || !closing || error == ERROR_PIPE_BUSY) {
@@ -291,11 +338,25 @@ class Host {
             closing = true;
             unbind();
             tray(false);
-            if (delivery.active()) pending.erase(pending.begin() + 1, pending.end());
-            else pending.clear();
+            delivery.cancel();
+            pending.clear();
         }
-        if (pending.empty() || closing) deadline = GetTickCount64() + 10000;
-        pending.push_back(closing ? L"--quit" : cmd);
+        auto& request = pending.emplace_back(closing ? L"--quit" : cmd,closing ? 350u : 10000u);
+        auto action = std::wstring_view(cmd);
+        if (action.substr(0,7)==L"hotkey:") action.remove_prefix(7);
+        // A warm worker already has a resident duplication device. Never freeze
+        // its selector on a replacement key, or a delayed/live capture.
+        if ((freezeEnabled || action==L"capture-fullscreen") && !child && pending.size()==1 &&
+            (action==L"capture-area" || action==L"capture-window" || action==L"capture-window-background" ||
+             action==L"all-in-one" || action==L"ocr" || action==L"measure" || action==L"capture-fullscreen")) {
+            bool test = env(L"WINSHOT_TEST_MODE")==L"1";
+            if ((!test || env(L"WINSHOT_TEST_FREEZE")==L"1") && request.freeze(test) && test) {
+                LARGE_INTEGER now{};
+                QueryPerformanceCounter(&now);
+                SetPropW(window,L"WinShot.Frozen",reinterpret_cast<HANDLE>(now.QuadPart));
+            }
+        }
+        if (!request.header.empty()) request.header += L"|";
         pump();
     }
     LRESULT message(UINT msg, WPARAM w, LPARAM l) {
@@ -306,7 +367,12 @@ class Host {
         }
         switch (msg) {
         case WM_HOTKEY:
-            if (w && w <= actions.size()) dispatch(wstring(L"hotkey:") + actions[w - 1]);
+            if (w && w <= registered.size() && registered[w-1].action)
+                dispatch(wstring(L"hotkey:") + registered[w-1].action);
+            return 0;
+        case WM_DISPLAYCHANGE: reconcile(); return 0;
+        case WM_WTSSESSION_CHANGE:
+            if (w==WTS_SESSION_UNLOCK) reconcile();
             return 0;
         case TrayMessage:
             if (l == WM_RBUTTONUP) menu();
@@ -317,16 +383,22 @@ class Host {
             case Reload: KillTimer(window, Reload); if (!closing) reload(false); break;
             case RetryWatch: watch(); if (!closing) reload(false); break;
             case RetryWorker: pump(); break;
+            case RetryKeys: reconcile(false); break;
             case RetryTray: tray(wantTray && !closing); break;
             case ReadTimeout: KillTimer(window, ReadTimeout); input.timeout(); break;
             case TrimWorkingSet:
                 KillTimer(window, TrimWorkingSet);
-                if (!child) SetProcessWorkingSetSizeEx(GetCurrentProcess(), SIZE_T(-1), SIZE_T(-1), 0);
+                if (!child) {
+                    HEAP_OPTIMIZE_RESOURCES_INFORMATION optimize{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,0};
+                    HeapSetInformation(nullptr,HeapOptimizeResources,&optimize,sizeof(optimize));
+                    SetProcessWorkingSetSizeEx(GetCurrentProcess(), SIZE_T(-1), SIZE_T(-1), 0);
+                }
                 break;
             }
             return 0;
         case WM_CLOSE: dispatch(L"exit"); return 0;
         case WM_DESTROY:
+            if (watchingSession) WTSUnRegisterSessionNotification(window);
             unbind();
             tray(false);
             PostQuitMessage(0);
@@ -387,11 +459,7 @@ public:
             SetEvent(ready);
             CloseHandle(ready);
         }
-        if (!commands.empty()) {
-            pending.assign(commands.begin(), commands.end());
-            deadline = GetTickCount64() + 10000;
-            pump();
-        }
+        for (const auto& command : commands) dispatch(command);
         // Only first launch needs a welcome window. Subsequent logons stay native.
         if (commands.empty() && env(L"WINSHOT_TEST_MODE") != L"1" &&
             GetFileAttributesW(settingsPath.c_str()) == INVALID_FILE_ATTRIBUTES)
@@ -405,7 +473,16 @@ public:
             if (child) events[count++] = child;
             DWORD deliveryIndex = count;
             if (delivery.active()) events[count++] = delivery.event();
-            DWORD result = MsgWaitForMultipleObjectsEx(count, events, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            const auto now = GetTickCount64();
+            if (delivery.active() && now >= ackDeadline) {
+                delivery.cancel();
+                if (closing || ++pending.front().attempts >= 2) pending.pop_front();
+                else pending.front().deadline = (std::min)(pending.front().deadline, now + 1000);
+                pump();
+                continue;
+            }
+            DWORD wait = delivery.active() ? static_cast<DWORD>(ackDeadline-now) : INFINITE;
+            DWORD result = MsgWaitForMultipleObjectsEx(count, events, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             if (result == WAIT_FAILED) { DestroyWindow(window); return 4; }
             if (result == WAIT_OBJECT_0) dispatch(input.poll(window, ReadTimeout));
             if (childIndex != deliveryIndex && result == WAIT_OBJECT_0 + childIndex) {
@@ -416,9 +493,8 @@ public:
                 auto delivered = delivery.poll();
                 if (delivered != WorkerDelivery::Result::Pending) {
                     if (delivered == WorkerDelivery::Result::Rejected &&
-                        (!closing || pending.front() == L"--quit") && retryDelivery()) continue;
+                        !closing && retryDelivery()) continue;
                     pending.pop_front();
-                    if (!pending.empty()) deadline = GetTickCount64() + 10000;
                     pump();
                 }
             }
@@ -441,6 +517,7 @@ public:
 }
 
 int wmain(int argc, wchar_t** argv) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     LARGE_INTEGER started;
     QueryPerformanceCounter(&started);
     auto commands = parseArgs(argc, argv);

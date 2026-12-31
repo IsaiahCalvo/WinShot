@@ -1131,6 +1131,9 @@ static void RememberFile(const NativeSettings& settings,const std::wstring& dire
     if (!settings.historyEnabled || path.find_first_of(L"\r\n")!=std::wstring::npos) return;
     StoreHistory(directory,{},std::move(path),settings.historyAge,now);
 }
+void RememberSavedCapture(const NativeSettings& settings,const std::wstring& path) {
+    if (settings.historyEnabled) RememberFile(settings,HistoryDirectory(),path,HistoryNow());
+}
 void RememberLocalFile(std::wstring path) {
     try { RememberFile(Settings(),HistoryDirectory(),std::move(path),HistoryNow()); } catch (...) {}
 }

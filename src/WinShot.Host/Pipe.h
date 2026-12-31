@@ -3,6 +3,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 #include <array>
+#include <memory>
 
 // A single overlapped listener shares the tray's message pump. No idle reader
 // thread. Each connection commits one UTF-8 line, like CommandServer.
@@ -153,61 +154,69 @@ inline bool sendLine(const std::wstring& pipe, const std::wstring& command) {
 // The worker acknowledges admission before running a command. The host keeps a
 // single request in flight and waits through its regular message pump.
 class WorkerDelivery {
-    HANDLE pipe = INVALID_HANDLE_VALUE;
-    OVERLAPPED io{};
-    std::string line;
-    char reply{};
-    bool reading = false;
+    // Keep the OVERLAPPED and both buffers alive through cancellation. Never
+    // wait on the tray thread for the driver to complete a cancelled request.
+    struct Transfer {
+        HANDLE pipe = INVALID_HANDLE_VALUE;
+        OVERLAPPED io{};
+        std::string line;
+        char reply{};
+        bool reading = false;
+        PTP_WAIT cleanup{};
 
-    void close() {
-        CloseHandle(pipe);
-        pipe = INVALID_HANDLE_VALUE;
-        std::string{}.swap(line);
-    }
+        static void CALLBACK release(PTP_CALLBACK_INSTANCE, void* context, PTP_WAIT, TP_WAIT_RESULT) {
+            delete static_cast<Transfer*>(context);
+        }
+        ~Transfer() {
+            if (cleanup) CloseThreadpoolWait(cleanup);
+            if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
+            if (io.hEvent) CloseHandle(io.hEvent);
+        }
+    };
+    std::unique_ptr<Transfer> current;
 public:
     enum class Result { Pending, Accepted, Rejected };
-    bool active() const { return pipe != INVALID_HANDLE_VALUE; }
-    HANDLE event() const { return io.hEvent; }
+    bool active() const { return current != nullptr; }
+    HANDLE event() const { return current->io.hEvent; }
 
-    DWORD start(const std::wstring& path, const std::wstring& command) {
-        pipe = openCommandPipe(path, command, GENERIC_READ | GENERIC_WRITE, FILE_FLAG_OVERLAPPED);
-        if (!active()) return GetLastError();
-        if (!io.hEvent) io.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        line = encodeLine(command, true);
-        reading = false;
-        if (io.hEvent && !line.empty()) {
-            ResetEvent(io.hEvent);
-            if (WriteFile(pipe, line.data(), static_cast<DWORD>(line.size()), nullptr, &io) ||
-                GetLastError() == ERROR_IO_PENDING) return ERROR_SUCCESS;
-        }
-        close();
-        return ERROR_PIPE_BUSY;
+    DWORD start(const std::wstring& path, const std::wstring& command, const std::wstring& header) {
+        auto t = std::make_unique<Transfer>();
+        t->pipe = openCommandPipe(path, command, GENERIC_READ | GENERIC_WRITE, FILE_FLAG_OVERLAPPED);
+        if (t->pipe == INVALID_HANDLE_VALUE) return GetLastError();
+        t->io.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        t->cleanup = CreateThreadpoolWait(Transfer::release, t.get(), nullptr);
+        t->line = encodeLine(header + command, true);
+        if (!t->io.hEvent || !t->cleanup || t->line.empty()) return ERROR_PIPE_BUSY;
+        if (!WriteFile(t->pipe, t->line.data(), static_cast<DWORD>(t->line.size()), nullptr, &t->io) &&
+            GetLastError() != ERROR_IO_PENDING) return ERROR_PIPE_BUSY;
+        current = std::move(t);
+        return ERROR_SUCCESS;
     }
 
     Result poll() {
+        auto& t = *current;
         DWORD count = 0;
-        if (GetOverlappedResult(pipe, &io, &count, FALSE)) {
-            if (!reading && count == line.size()) {
-                reading = true;
-                ResetEvent(io.hEvent);
-                if (ReadFile(pipe, &reply, 1, nullptr, &io) || GetLastError() == ERROR_IO_PENDING)
+        if (GetOverlappedResult(t.pipe, &t.io, &count, FALSE)) {
+            if (!t.reading && count == t.line.size()) {
+                t.reading = true;
+                ResetEvent(t.io.hEvent);
+                if (ReadFile(t.pipe, &t.reply, 1, nullptr, &t.io) || GetLastError() == ERROR_IO_PENDING)
                     return Result::Pending;
-            } else if (reading && count == 1 && reply == 1) {
-                close();
+            } else if (t.reading && count == 1 && t.reply == 1) {
+                current.reset();
                 return Result::Accepted;
             }
         }
-        close();
+        current.reset();
         return Result::Rejected;
     }
 
-    ~WorkerDelivery() {
-        if (active()) {
-            DWORD count;
-            CancelIoEx(pipe, &io);
-            GetOverlappedResult(pipe, &io, &count, TRUE);
-            close();
-        }
-        if (io.hEvent) CloseHandle(io.hEvent);
+    void cancel() {
+        if (!current) return;
+        auto t = current.release();
+        CancelIoEx(t->pipe, &t->io);
+        if (WaitForSingleObject(t->io.hEvent, 0) == WAIT_OBJECT_0) delete t;
+        else SetThreadpoolWait(t->cleanup, t->io.hEvent, nullptr);
     }
+    ~WorkerDelivery() { cancel(); }
 };

@@ -47,6 +47,7 @@ std::wstring SettingsFolder();
 std::wstring ShortcutText(Shortcut shortcut);
 std::wstring CaptureFilename(std::wstring_view pattern, std::wstring_view kind, std::wstring_view extension,
     SYSTEMTIME time,unsigned* counter=nullptr,PCWSTR app=L"",PCWSTR title=L"");
+void RememberSavedCapture(const NativeSettings& settings,const std::wstring& path);
 std::wstring CaptureFilenameForSave(std::wstring_view pattern,std::wstring_view kind,
     std::wstring_view extension,SYSTEMTIME time,HWND foreground);
 std::wstring CaptureCollisionName(std::wstring_view stem,std::wstring_view extension,unsigned index,bool explicitName);

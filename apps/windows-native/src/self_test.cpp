@@ -27,7 +27,8 @@ void OnTestDesktop(auto test, bool sta=false) {
         try {
             if (!SetThreadDesktop(desktop)) Check(HRESULT_FROM_WIN32(GetLastError()));
             Check(RoInitialize(sta ? RO_INIT_SINGLETHREADED : RO_INIT_MULTITHREADED));
-            struct Apartment { ~Apartment() { RoUninitialize(); } } apartment;
+            // Release D3D/COM before thread detach (under the loader lock).
+            struct Apartment { ~Apartment() { DrainScreenshotJobs(true); ReleaseUiGraphics(); RoUninitialize(); } } apartment;
             test();
         } catch (...) { failure=std::current_exception(); }
     }).join();
@@ -901,6 +902,9 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         Result result{};
     };
     NativeCheck nativeChecks[]{
+        {"warm_card_device_and_latency",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestWarmCards); }},
+        {"warm_editor_activation",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestWarmEditors); }},
+        {"selector_replacement_and_idle_release",[](ID3D11Device*,PCWSTR){ OnTestDesktop(TestCaptureDispatch); }},
         {"antialiased_quick_access_and_color_picker",ui::TestCardCorners},
         {"antialiased_recorder_setup_and_live_pill",ui::TestHudCorners},
         {"app_icon_resource_16_32_48_256",[](ID3D11Device*,PCWSTR){ TestAppIcon(); }},
@@ -1069,7 +1073,10 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"HIS-003",[](ID3D11Device*,PCWSTR report){ TestHistorySort(report); }},
         {"OCR-002",[](ID3D11Device* device,PCWSTR report){ TestOcr(device,report,2); }},
     };
-    for (auto& item : nativeChecks) item.result.Run([&] { requireDevice(); item.test(gpu.Get(),report); });
+    for (auto& item : nativeChecks) item.result.Run([&] {
+        requireDevice();
+        item.test(gpu.Get(),report);
+    });
     struct WindowCheck { const char* id; unsigned control; Result result{}; };
     WindowCheck cardChecks[]{{"QAC-001",1},{"QAC-008",8},{"QAC-012",12},{"QAC-021",21},
         {"VID-001",101},{"GIF-001",102}};

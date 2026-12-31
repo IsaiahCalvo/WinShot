@@ -213,11 +213,12 @@ internal sealed class Program
     // Windows queues hotkeys while WPF initializes on this STA. A nested
     // message pump can deliver one early, and the pipe already has a reader.
     // Never hold the queue lock while running a command (it may open a dialog).
-    private readonly Queue<(string Command, bool Hotkey)> _pending = new();
+    private readonly Queue<(string Command, bool Hotkey, HostFrame? Frame)> _pending = new();
     private App? _app;
     private bool _openMenu;
     private int _queuedWorkerCommands;
     private bool _workerRetiring;
+    private readonly Queue<Guid> _admitted = new();
 
     // Acceptance and idle retirement are mutually exclusive. Keep the worker alive
     // from the pipe acknowledgement until the dispatcher starts the command.
@@ -232,18 +233,33 @@ internal sealed class Program
                     using (rejected) rejected.Set();
                 return false;
             }
-            acknowledge?.Invoke();
+            Guid id = default;
+            HostFrame? frame = null;
+            if (acknowledge != null && command.StartsWith('{'))
+            {
+                var parts = command.Split('|', 3);
+                if (parts.Length != 3 || !Guid.TryParseExact(parts[0], "B", out id) || id == Guid.Empty) return false;
+                if (_admitted.Contains(id)) { acknowledge(); return true; }
+                frame = HostFrame.Open(id, parts[1]);
+                command = parts[2];
+            }
             _queuedWorkerCommands++;
-            if (_app is { } app) QueueWorkerCommand(app, command);
-            else _pending.Enqueue((command, false));
+            if (_app is { } app) QueueWorkerCommand(app, command, frame);
+            else _pending.Enqueue((command, false, frame));
+            if (id != default)
+            {
+                _admitted.Enqueue(id);
+                if (_admitted.Count > 128) _admitted.Dequeue();
+            }
+            acknowledge?.Invoke();
             return true;
         }
     }
 
-    private void QueueWorkerCommand(App app, string command) => app.Dispatcher.BeginInvoke(() =>
+    private void QueueWorkerCommand(App app, string command, HostFrame? frame) => app.Dispatcher.BeginInvoke(() =>
     {
         lock (_pending) _queuedWorkerCommands--;
-        app.RunWorkerCommand(command);
+        app.RunWorkerCommand(command, frame);
     });
 
     internal bool TryRetireWorker()
@@ -272,7 +288,7 @@ internal sealed class Program
             app = _app;
             if (app is null)
             {
-                _pending.Enqueue((command, hotkey));
+                _pending.Enqueue((command, hotkey, null));
                 return;
             }
         }
@@ -291,7 +307,7 @@ internal sealed class Program
         {
             _app = app;
             foreach (var item in _pending)
-                if (IsWorker) QueueWorkerCommand(app, item.Command);
+                if (IsWorker) QueueWorkerCommand(app, item.Command, item.Frame);
                 else app.Dispatcher.BeginInvoke(() => Route(item.Command, item.Hotkey));
             _pending.Clear();
         }
