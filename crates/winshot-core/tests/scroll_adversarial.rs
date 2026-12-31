@@ -422,3 +422,55 @@ fn one_pixel_steps_under_sticky_bars_on_both_edges() {
     expected.fill(rect(424, 384, 12, 12), [80, 91, 55, 255]);
     verify(result, &expected);
 }
+
+#[test]
+fn lazy_rows_can_finish_rendering_after_the_last_scroll() {
+    let page = pattern(420, 870, 537);
+    let frame = |p, loading| {
+        let mut image = page.view().crop(rect(0, p, 420, 420)).unwrap();
+        if loading {
+            image.fill(rect(0, 330, 420, 90), [221, 221, 221, 255]);
+        }
+        image
+    };
+    let mut session = Session::begin(Vertical, frame(0, true).view(), IMAGE_BUDGET).unwrap();
+    for p in [90, 180, 270, 360, 450] {
+        assert_eq!(session.feed(frame(p, true).view()).unwrap().offset, 90);
+        assert_eq!(session.review_flags(), 1);
+    }
+    assert_eq!(session.feed(frame(450, false).view()).unwrap().offset, 0);
+    assert_eq!(session.review_flags(), 0);
+    verify(session.finish_complete().unwrap(), &page);
+}
+
+#[test]
+fn reverse_through_a_mid_view_placeholder_keeps_known_pixels() {
+    let page = pattern(420, 1020, 733);
+    let output = run(
+        Vertical,
+        &[600, 520, 440, 360, 280, 200, 120, 40, 0],
+        |p, i| {
+            let mut image = page.view().crop(rect(0, p, 420, 420)).unwrap();
+            if i >= 3 {
+                image.fill(rect(0, 85, 420, 110), [200, 200, 200, 255]);
+            }
+            image
+        },
+    );
+    verify(output, &page);
+}
+
+#[test]
+fn sparse_caret_and_compositor_dither_do_not_advance_the_canvas() {
+    let page = pattern(640, 700, 924);
+    let frame = |p| page.view().crop(rect(0, p, 640, 480)).unwrap();
+    let mut session = Session::begin(Vertical, frame(0).view(), IMAGE_BUDGET).unwrap();
+    session.feed(frame(220).view()).unwrap();
+    let mut last = frame(220);
+    for p in last.as_bytes_mut().chunks_exact_mut(4) {
+        p[0] = p[0].saturating_add(2);
+    }
+    last.fill(rect(100, 150, 2, 18), [20, 20, 20, 255]);
+    assert_eq!(session.feed(last.view()).unwrap().offset, 0);
+    verify(session.finish_complete().unwrap(), &page);
+}

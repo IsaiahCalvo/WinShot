@@ -594,6 +594,24 @@ pub unsafe extern "C" fn winshot_scroll_replaced_rows(session: *const ScrollHand
     unsafe { handle(session) }.map_or(0, |session| session.0.replaced_rows())
 }
 
+/// Return the signed extent removed by the last feed.
+///
+/// # Safety
+/// A non-null session must remain live and unmodified during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn winshot_scroll_retracted_rows(session: *const ScrollHandle) -> i32 {
+    unsafe { handle(session) }.map_or(0, |session| session.0.retracted_rows())
+}
+
+/// Return the pending content and fixed column flags for the current canvas.
+///
+/// # Safety
+/// A non-null session must remain live and unmodified during this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn winshot_scroll_review_flags(session: *const ScrollHandle) -> u32 {
+    unsafe { handle(session) }.map_or(0, |session| session.0.review_flags())
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn winshot_scroll_finish(
     session: *mut ScrollHandle,

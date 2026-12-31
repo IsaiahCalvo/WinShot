@@ -122,7 +122,9 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             (.windowBackground, "Capture window with background"),
             (.display, "Capture display…"),
             (.regionTimer, "Capture region (self-timer)"),
-            (.scrollHorizontal, "Horizontal scrolling capture"),
+            (.scrollDown, "Scrolling capture (down)"),
+            (.scrollHorizontal, "Scrolling capture (right)"),
+            (.scrollLeft, "Scrolling capture (left)"),
             (.scrollUp, "Scrolling capture (upward)"),
             (.clipboard, "Open clipboard image")
         ], to: more)
@@ -234,7 +236,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             .record: "Video", .recordDisplay: "Video", .ocr: "ExtractText", .scrolling: "Layers",
             .open: "AddImage", .restore: "Undo", .pin: "Pin", .history: "Photo", .settings: "Gear",
             .windowBackground: "Background", .display: "FitPage", .regionTimer: "Counter",
-            .scrollHorizontal: "Layers", .scrollUp: "Layers", .clipboard: "Paste"
+            .scrollLeft: "Layers", .scrollDown: "Layers", .scrollHorizontal: "Layers", .scrollUp: "Layers", .clipboard: "Paste"
         ]
         if let glyph = glyphs[command], let image = ShippedGlyph.image(glyph) {
             let template = image.copy() as? NSImage
@@ -569,7 +571,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         case .ocr:
             let displays = try await freezeScreens(content, hideIcons: hideIcons, cursor: false)
             try await recognizeRegion(displays)
-        case .region, .regionTimer, .allInOne, .record, .gif, .color, .scrolling, .scrollUp, .scrollHorizontal,
+        case .region, .regionTimer, .allInOne, .record, .gif, .color, .scrolling, .scrollUp, .scrollHorizontal, .scrollLeft, .scrollDown,
              .window, .windowBackground:
             if recorder != nil && [.record, .gif, .allInOne].contains(command) {
                 throw WinShotError.message("Stop the current recording before starting another.")
@@ -687,9 +689,15 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                     try await record(filter: filter, rect: rect, gif: command == .gif, screenRegion: screenRegion,
                                      display: region.displayID,
                                      selection: region, windows: targets)
-                case .scrolling, .scrollUp, .scrollHorizontal:
+                case .scrolling, .scrollUp, .scrollHorizontal, .scrollLeft, .scrollDown:
                     // Plain scrolling capture reads the axis from the first movement.
-                    let mode: ScrollDirection? = command == .scrollUp ? .up : command == .scrollHorizontal ? .horizontal : nil
+                    let mode: ScrollDirection? = switch command {
+                    case .scrollUp: .up
+                    case .scrollDown: .down
+                    case .scrollLeft: .left
+                    case .scrollHorizontal: .horizontal
+                    default: nil
+                    }
                     let viewport = rect.offsetBy(dx: display.frame.minX, dy: display.frame.minY)
                     let point = CGPoint(x: viewport.midX, y: viewport.midY)
                     guard let target = targets.first(where: { $0.frame.contains(point) }),
@@ -741,7 +749,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     }
 
     /// Commands whose selector can frame a window or an element.
-    static let targetCommands: Set<Command> = [.region, .allInOne, .regionTimer, .scrolling, .scrollUp, .scrollHorizontal,
+    static let targetCommands: Set<Command> = [.region, .allInOne, .regionTimer, .scrolling, .scrollUp, .scrollHorizontal, .scrollLeft, .scrollDown,
                                                .record, .gif, .window, .windowBackground]
 
     /// Window captures sit on the wallpaper unless that is off, or Shift asked for the bare window.

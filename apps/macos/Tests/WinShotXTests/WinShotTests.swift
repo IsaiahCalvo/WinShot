@@ -7,7 +7,7 @@ final class WinShotTests: XCTestCase {
     func testAllDocumentedCommands() throws {
         let supported = ["capture-area", "capture-window", "capture-fullscreen", "capture-display", "capture-previous",
                          "capture-window-background", "all-in-one", "record", "record-display", "ocr", "measure",
-                         "scrolling", "scroll-horizontal", "scroll-up", "history", "settings", "self-timer",
+                         "scrolling", "scroll-horizontal", "scroll-up", "scroll-left", "scroll-down", "history", "settings", "self-timer",
                          "self-timer-region", "load-clipboard", "restore-last", "exit", "color-picker", "record-gif",
                          "open-image", "pin-last", "toggle-pins", "close-pins"]
         XCTAssertEqual(Set(supported), Set(Command.allCases.map(\.rawValue)))

@@ -401,7 +401,7 @@ final class ContractParityTests: XCTestCase {
     }
 
     func testEveryNativeCommandUsesTheSameRouteFromURLAndCLI() throws {
-        XCTAssertEqual(Command.allCases.count, 27)
+        XCTAssertEqual(Command.allCases.count, 29)
         for command in Command.allCases {
             let url = "winshot://\(command.rawValue)?then=save,overlay&delayed=5"
             for argument in [command.rawValue, "--\(command.rawValue)", url] {
@@ -3457,6 +3457,9 @@ extension ContractParityTests {
         }
         XCTAssertTrue(CGPreflightPostEventAccess())
         _ = NSApplication.shared
+        let oldPolicy = NSApp.activationPolicy()
+        NSApp.setActivationPolicy(.regular)
+        defer { NSApp.setActivationPolicy(oldPolicy) }
         let store = LocalStore(directory: try scratch())
         let commands: [Command] = [.region, .window, .fullscreen, .record, .ocr, .scrolling, .previous,
                                    .allInOne, .history, .timer, .clipboard, .measure, .color, .pin, .togglePins, .closePins]
@@ -3532,9 +3535,17 @@ extension ContractParityTests {
         try await Task.sleep(for: .milliseconds(350))
         let reopenedRoot = try XCTUnwrap(reloadedWindow.contentView)
         func post(_ key: Int) async throws {
+            // Unbound shortcuts must never reach another app during live QA.
+            let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]]
+            let front = windows?.first { ($0[kCGWindowLayer as String] as? Int) == 0 }
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(),
+                  front?[kCGWindowNumber as String] as? Int == reloadedWindow.windowNumber else {
+                throw WinShotError.message("The test settings window lost focus. Stopping keyboard input.")
+            }
             for isDown in [true, false] {
                 let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: UInt16(key), keyDown: isDown))
-                event.flags = cgFlags
+                // Clear the synthetic chord on key-up so Option cannot leak into later clicks.
+                event.flags = isDown ? cgFlags : []
                 event.post(tap: .cghidEventTap)
                 if isDown { try await Task.sleep(for: .milliseconds(35)) }
             }

@@ -294,7 +294,7 @@ final class Round18PackagedTests: Round18LiveCase {
             try await expect(.display, alert: "Capture Display", button: "Cancel")
             try await expect(.recordDisplay, alert: "Record Display", button: "Cancel")
             for command in [Command.region, .window, .windowBackground, .allInOne, .measure, .color, .regionTimer,
-                            .ocr, .scrolling, .scrollUp, .scrollHorizontal, .record, .gif] {
+                            .ocr, .scrolling, .scrollUp, .scrollHorizontal, .scrollLeft, .scrollDown, .record, .gif] {
                 try await expectSelector(command)
             }
 
@@ -332,7 +332,7 @@ final class Round18PackagedTests: Round18LiveCase {
 
         for commandLine in [false, true] {
             let commands: [Command] = [.region, .window, .windowBackground, .allInOne, .measure, .color, .regionTimer,
-                                       .ocr, .scrolling, .scrollUp, .scrollHorizontal, .record, .gif]
+                                       .ocr, .scrolling, .scrollUp, .scrollHorizontal, .scrollLeft, .scrollDown, .record, .gif]
             for command in commands {
                 let url = commandLine
                     ? try XCTUnwrap(CommandRequest.commandLineURL("--\(command.rawValue)"))
@@ -389,7 +389,7 @@ final class Round18PackagedTests: Round18LiveCase {
                     try await finishCommand(app)
                     XCTAssertEqual(board.string(forType: .string), "Route fixture text")
                     XCTAssertNil(Images.clipboard(from: board))
-                case .scrolling, .scrollUp, .scrollHorizontal:
+                case .scrolling, .scrollUp, .scrollHorizontal, .scrollLeft, .scrollDown:
                     try drag(view, area)
                     try await wait("\(url): scroll controls") { self.button("Cancel · Esc") != nil || !alerts.messages.isEmpty }
                     XCTAssertEqual(alerts.messages, [], "\(url)")

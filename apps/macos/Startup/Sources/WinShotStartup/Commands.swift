@@ -10,6 +10,7 @@ public enum Command: String, CaseIterable, Codable {
     case restore = "restore-last", exit, color = "color-picker", gif = "record-gif"
     case open = "open-image", pin = "pin-last"
     case togglePins = "toggle-pins", closePins = "close-pins"
+    case scrollLeft = "scroll-left", scrollDown = "scroll-down"
 }
 
 public enum AfterCapture: String, CaseIterable, Codable {
@@ -40,6 +41,7 @@ public struct CommandRequest {
 
     private static func command(for name: String) -> Command? {
         let name = name.lowercased()
+        if name == "scroll-right" { return .scrollHorizontal }
         return name == "pick-color" ? .color : Command(rawValue: name)
     }
 

@@ -228,7 +228,7 @@ class SelectorView: NSView, FrameReleasing {
     /// Every captureable element under a desktop point, inside one window.
     var elementChain: (CaptureWindow, CGPoint) -> [CGRect] = { $0.elementChain(at: $1) }
     /// The scroll areas under a desktop point, for picking what scrolling capture should follow.
-    var paneChain: (CaptureWindow, CGPoint) -> [CGRect] = { $0.elementChain(at: $1, scrollPanesOnly: true) }
+    var paneChain: (CaptureWindow, CGPoint) -> [CGRect] = { $0.elementChain(at: $1, scrollPanesOnly: true, enableAccessibility: true) }
 
     var picksWindow: Bool { allInOne ? mode == .window : windowMode }
     var hoverTarget: CGRect? { hoverRect }
@@ -715,7 +715,7 @@ class SelectorView: NSView, FrameReleasing {
 
     private func refreshActionBar() {
         guard !allInOne, !picksWindow, !measure, !color, let framed = selection, !framed.isEmpty, anchor == nil,
-              [Command.region, .regionTimer, .ocr, .scrolling, .scrollUp, .scrollHorizontal, .record, .gif].contains(command),
+              [Command.region, .regionTimer, .ocr, .scrolling, .scrollUp, .scrollHorizontal, .scrollLeft, .scrollDown, .record, .gif].contains(command),
               preferences.adjustSelection == true || adjustsSelection else {
             actionBar?.isHidden = true
             return
@@ -973,7 +973,7 @@ class SelectorView: NSView, FrameReleasing {
                 pinned = nil
             }
         } else {
-            let scrolling = [.scrolling, .scrollUp, .scrollHorizontal].contains(allInOne ? mode : command)
+            let scrolling = [.scrolling, .scrollUp, .scrollHorizontal, .scrollLeft, .scrollDown].contains(allInOne ? mode : command)
             candidates = ScreenCapture.elementCandidates(at: point, windows: windows,
                                                          chain: scrolling ? paneChain : elementChain)
         }
@@ -1701,7 +1701,7 @@ class SelectorView: NSView, FrameReleasing {
         guard !rect.isEmpty else { return }
         let region = CaptureRegion(displayID: displayID, pixels: rect)
         switch selected {
-        case .measure, .record, .gif, .regionTimer, .scrolling, .scrollUp, .scrollHorizontal:
+        case .measure, .record, .gif, .regionTimer, .scrolling, .scrollUp, .scrollHorizontal, .scrollLeft, .scrollDown:
             finish(.area(region, selected))
         default:
             if let crop = image.cropping(to: rect) { finish(.region(region, crop, allInOne ? mode : nil)) }

@@ -416,6 +416,78 @@ struct Search {
     peaks: Vec<(i32, f64)>,
 }
 
+/// Independent evidence for a translation when sticky UI or late rendering
+/// breaks correlation. Only textured patches unique in both views can vote.
+/// Verify the same displacement against the stitched canvas before using it.
+fn exact_delta(prior: &[Row], frame: &[Row], canvas: &[Row], at: usize) -> Option<i32> {
+    let n = frame.len();
+    if n < 96 {
+        return None;
+    }
+    let mut counts = vec![0u32; 2 * n];
+    let mut anchors = HashMap::with_capacity_and_hasher(n, foldhash::fast::RandomState::default());
+    let mut lanes = vec![0u8; 2 * n];
+    for lane in 0..LANES {
+        let patch = |rows: &[Row], i: usize| {
+            let a = &rows[i][lane];
+            let b = &rows[i - 3][lane];
+            let c = &rows[i - 7][lane];
+            (a.hash != b.hash && b.hash != c.hash && a.energy > ENERGY_FLOOR)
+                .then_some((a.hash, b.hash, c.hash))
+        };
+        anchors.clear();
+        for i in 7..n {
+            if let Some(key) = patch(prior, i) {
+                anchors
+                    .entry(key)
+                    .and_modify(|p: &mut (usize, Option<usize>)| p.0 = usize::MAX)
+                    .or_insert((i, None));
+            }
+        }
+        for i in 7..n {
+            let Some(key) = patch(frame, i) else { continue };
+            let Some((_, found)) = anchors.get_mut(&key) else {
+                continue;
+            };
+            *found = Some(if found.is_none() { i } else { usize::MAX });
+        }
+        for (&key, &(j, found)) in &anchors {
+            let Some(i) = found else { continue };
+            if i == usize::MAX || j == usize::MAX || j == i || patch(canvas, at + j) != Some(key) {
+                continue;
+            }
+            counts[n + j - i] += 1;
+            lanes[n + j - i] |= 1 << lane;
+        }
+    }
+    let (best, &votes) = counts.iter().enumerate().max_by_key(|&(_, v)| v)?;
+    if votes < 12 || lanes[best].count_ones() < 2 || counts.iter().sum::<u32>() - votes > votes / 3
+    {
+        return None;
+    }
+    let shift = best.abs_diff(n);
+    if shift > n * 3 / 4 {
+        return None;
+    }
+    let a = &prior[best.saturating_sub(n)..];
+    let b = &frame[n.saturating_sub(best)..];
+    let mut verified = 0;
+    for lane in 0..LANES {
+        if lanes[best] & (1 << lane) == 0 {
+            continue;
+        }
+        let run = a
+            .iter()
+            .zip(b)
+            .filter(|(x, y)| x[lane].hash == y[lane].hash)
+            .count();
+        if run * 2 >= n - shift {
+            verified += 1;
+        }
+    }
+    (verified >= 2).then_some(best as i32 - n as i32)
+}
+
 struct CanvasProfile {
     // Spare slots on the left amortize long runs of prepends.
     rows: Vec<Row>,
@@ -532,7 +604,58 @@ impl Tile {
     }
 }
 
+fn solid(row: &Row) -> bool {
+    row.iter()
+        .all(|x| x.texture < 1. && (x.mean - row[0].mean).abs() < 2.)
+}
+
+// A blank trailing block alone is often a margin. Treat it as pending only
+// when previously blank lines gained ink as they moved into the viewport.
+fn blank_tail(rows: &[Row]) -> bool {
+    let n = rows.len();
+    let mut run = 0;
+    for row in rows[n * 2 / 3..].iter().rev() {
+        if solid(row) {
+            run += 1;
+            if run >= n / 9 {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
+fn frozen_rail(prior: &[Row], next: &[Row]) -> bool {
+    let n = prior.len();
+    [0, LANES - 1].into_iter().any(|lane| {
+        let mut edges = 0;
+        for i in n / 4..n * 3 / 4 {
+            if prior[i][lane].hash != next[i][lane].hash {
+                return false;
+            }
+            if prior[i][lane].energy > ENERGY_FLOOR {
+                edges += 1;
+            }
+        }
+        edges >= 6
+    })
+}
+
+// A short outward move followed by a multi-frame return to the exact
+// previous boundary can be rubber-banding. Never trim ordinary revisits.
+struct Excursion {
+    origin: i32,
+    returning: bool,
+}
+
 pub struct Session {
+    excursion: Option<Excursion>,
+    last_growth: usize,
+    retracted: i32,
+    pending_tail: bool,
+    fixed_rail: bool,
     axis: Axis,
     budget: usize,
     bounds: Rect,
@@ -574,6 +697,11 @@ impl Session {
         let mut last = Vec::new();
         profile(first, axis, &mut last);
         Ok(Self {
+            excursion: None,
+            last_growth: 0,
+            retracted: 0,
+            pending_tail: false,
+            fixed_rail: false,
             canvas: CanvasProfile {
                 rows: last.clone(),
                 start: 0,
@@ -599,6 +727,7 @@ impl Session {
 
     pub fn feed(&mut self, frame: View<'_>) -> Result<Match> {
         self.replaced = 0;
+        self.retracted = 0;
         let result = self.feed_frame(frame);
         match result {
             Err(error @ (Error::Ambiguous | Error::Limit)) => self.incomplete = Some(error),
@@ -612,6 +741,42 @@ impl Session {
     /// Previously displayed rows overwritten at the advancing edge on the last feed.
     pub fn replaced_rows(&self) -> usize {
         self.replaced
+    }
+
+    /// Signed length removed from the high (+) or low (-) edge on rebound.
+    pub fn retracted_rows(&self) -> i32 {
+        self.retracted
+    }
+
+    /// A fixed side column or an unfilled trailing edge needs user review.
+    pub fn review_flags(&self) -> u32 {
+        u32::from(self.pending_tail) | (u32::from(self.fixed_rail) << 1)
+    }
+
+    fn replace_end(&mut self, frame: View<'_>, end: bool, trim: usize) -> Result<()> {
+        let length = self.incoming.len();
+        let count = length / 2;
+        let start = if end { length - count } else { 0 };
+        let strip = frame.crop(self.axis.rect(frame, start, count))?;
+        let tile = Tile {
+            rect: strip.view().bounds(),
+            frame: strip,
+        };
+        trim_edge(&mut self.tiles, self.axis, end, trim + count);
+        if end {
+            self.tiles.push_back(tile);
+            self.canvas.rows.truncate(self.canvas.rows.len() - trim);
+            self.high -= trim as i32;
+            self.retracted = trim as i32;
+        } else {
+            self.tiles.push_front(tile);
+            self.canvas.start += trim;
+            self.low += trim as i32;
+            self.retracted = -(trim as i32);
+        }
+        self.canvas.extend(&self.incoming, 0, end, count);
+        self.replaced = count;
+        Ok(())
     }
 
     fn feed_frame(&mut self, frame: View<'_>) -> Result<Match> {
@@ -635,23 +800,94 @@ impl Session {
             return Ok(Match::default());
         }
 
+        // An Electron overlay can alter a few pixels after the final wheel
+        // event. Only ignore sparse changes after proven movement, and require
+        // substantial unchanged texture, so a blank page is never a match.
+        if self.low != self.high {
+            let mut differences = 0;
+            let mut stable = 0;
+            let allowance = (length * LANES / 100).max(2);
+            for (a, b) in self.last.iter().flatten().zip(incoming.iter().flatten()) {
+                // AppKit may redither the entire surface at rest. Two
+                // levels per channel allow four in a pairwise gradient.
+                if a.hash != b.hash
+                    && ((a.mean - b.mean).abs() > 2.
+                        || (a.texture - b.texture).abs() > 4.
+                        || (a.energy - b.energy).abs() > 4.)
+                {
+                    differences += 1;
+                    if differences > allowance {
+                        break;
+                    }
+                } else if a.energy > ENERGY_FLOOR {
+                    stable += 1;
+                }
+            }
+            if differences <= allowance && stable > 8 * differences && stable >= 32 {
+                return Ok(Match::default());
+            }
+        }
+
+        if self.pending_tail && self.offset == self.high && !blank_tail(incoming) {
+            // A late render can repair the edge without a wheel event. The
+            // opposite half must still be a textured, pixel-aligned match.
+            let stable = self.last[..length / 2].iter().flatten();
+            if stable.clone().filter(|s| s.energy > ENERGY_FLOOR).count() >= 24
+                && stable
+                    .zip(incoming.iter().flatten())
+                    .all(|(x, y)| x.hash == y.hash)
+            {
+                self.replace_end(frame, true, 0)?;
+                self.pending_tail = false;
+                std::mem::swap(&mut self.last, &mut self.incoming);
+                return Ok(Match::default());
+            }
+        }
+
         let detected = fixed_bands(&self.last, incoming);
         let mut bands = self.bands;
         let mut locate = |bands| {
             self.canvas
                 .locate(incoming, &self.last, bands, self.low, &mut self.search)
         };
-        let position = if let Some(pos) = locate(bands)? {
-            pos
-        } else if detected != bands {
+        let candidate = locate(bands).ok().flatten().or_else(|| {
+            if detected == bands {
+                return None;
+            }
+            let pos = locate(detected).ok().flatten()?;
             bands = detected;
-            locate(bands)?.ok_or(Error::Ambiguous)?
+            Some(pos)
+        });
+        let canvas = &self.canvas.rows[self.canvas.start..];
+        let at = (self.offset - self.low) as usize;
+        let checked = if candidate.is_none_or(|p| p.abs_diff(self.offset) as usize > length / 2) {
+            exact_delta(&self.last, incoming, canvas, at).map(|d| self.offset + d)
         } else {
-            return Err(Error::Ambiguous);
+            None
         };
+        let position = checked.or(candidate).ok_or(Error::Ambiguous)?;
         let delta = position - self.offset;
         if delta == 0 {
             return Ok(Match::default());
+        }
+        // Do not lock onto a perpendicular alias in a periodic document.
+        if self.low == self.high && delta.unsigned_abs() as usize > length / 2 {
+            let other = if self.axis == Axis::Vertical {
+                Axis::Horizontal
+            } else {
+                Axis::Vertical
+            };
+            if repeated_view(frame, other, (0, 0)) {
+                let shift = delta.unsigned_abs() as usize;
+                let count = length - shift;
+                let first = self.tiles[0].view();
+                if !same_pixels(
+                    first.subview(self.axis.rect(first, delta.max(0) as usize, count))?,
+                    frame.subview(self.axis.rect(frame, (-delta).max(0) as usize, count))?,
+                ) {
+                    return Err(Error::Ambiguous);
+                }
+            }
         }
         let low = self.low.min(position);
         let high = self.high.max(position);
@@ -661,8 +897,66 @@ impl Session {
         if extent.checked_mul(cross * 4).ok_or(Error::Limit)? > self.budget {
             return Err(Error::Limit);
         }
+        if growth > 0 && bands.0 + bands.1 + MIN_OVERLAP > length - growth {
+            return Err(Error::Ambiguous);
+        }
+        if let Some(mut trip) = self.excursion.take() {
+            let outward = self.offset - trip.origin;
+            if growth == 0 && delta.signum() != outward.signum() {
+                if position == trip.origin && trip.returning {
+                    // Replace the edge from the settled frame, including its
+                    // sticky bar. The rest of the canvas is unchanged.
+                    let end = outward > 0;
+                    let trim = if end {
+                        self.high - position
+                    } else {
+                        position - self.low
+                    } as usize;
+                    self.replace_end(frame, end, trim)?;
+                } else if (position - trip.origin).signum() == outward.signum() {
+                    trip.returning = true;
+                    self.excursion = Some(trip);
+                }
+            }
+        }
+        if growth > 0
+            && growth <= length / 12
+            && growth * 2 < self.last_growth
+            && delta.unsigned_abs() as usize == growth
+            && bands != (0, 0)
+        {
+            self.excursion = Some(Excursion {
+                origin: self.offset,
+                returning: false,
+            });
+        }
+        self.last_growth = growth;
         if growth > 0 {
+            let incoming = &self.incoming;
             let overlap = length - growth;
+            self.fixed_rail |= frozen_rail(&self.last, incoming);
+            let (old, new) = if forward {
+                (&self.last[growth..], &incoming[..overlap])
+            } else {
+                (&incoming[growth..], &self.last[..overlap])
+            };
+            let gained_ink = old
+                .iter()
+                .zip(new)
+                .rev()
+                .take(length / 2)
+                .filter(|(a, b)| solid(a) && !solid(b))
+                .count()
+                > length / 32;
+            if forward && !blank_tail(incoming) {
+                self.pending_tail = false;
+            }
+            if gained_ink
+                && blank_tail(if forward { incoming } else { &self.last })
+                && (forward || self.low == self.high)
+            {
+                self.pending_tail = true;
+            }
             if detected != (0, 0) && detected.0 + detected.1 + MIN_OVERLAP <= overlap {
                 bands = detected;
             }
@@ -671,6 +965,19 @@ impl Session {
             // the interior for rounded corners and drop shadows on both sides.
             let guard = (length / 16).min(40).min((overlap - bands.0 - bands.1) / 2);
             let mut replace = band + guard;
+            // Refresh a trailing placeholder once real pixels enter the
+            // overlap. Stop short of the opposite sticky band.
+            if forward && gained_ink && overlap > length / 2 + bands.0 {
+                replace = replace.max(length / 2);
+            } else if !forward && band == 0 {
+                // Do not overwrite a known row with a solid overlay whose
+                // leading edge sits inside the normal seam guard.
+                if let Some(edge) = (growth..growth + guard)
+                    .find(|&i| incoming[i..].iter().take(length / 8).all(solid))
+                {
+                    replace = edge - growth;
+                }
+            }
             let first = &mut self.tiles[0];
             if self.axis == Axis::Vertical
                 && self.low == self.high

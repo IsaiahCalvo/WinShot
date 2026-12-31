@@ -27,48 +27,129 @@ struct CaptureWindow {
     var owner: pid_t? = nil
     var appName = ""
 
-    /// The element under the point and each of its parents inside this window, innermost first.
-    /// Empty without Accessibility access.
-    /// With `scrollPanesOnly`, just the scroll areas big enough to stitch.
-    func elementChain(at point: CGPoint, scrollPanesOnly: Bool = false) -> [CGRect] {
-        guard let owner, AXIsProcessTrusted() else { return [] }
+    /// During selection, ask Chromium to publish its accessibility tree. Passive
+    /// probes can run the same hit test without changing either app attribute.
+    func elementChain(at point: CGPoint, scrollPanesOnly: Bool = false, enableAccessibility: Bool = false) -> [CGRect] {
+        guard let owner, AXIsProcessTrusted(), frame.contains(point) else { return [] }
         let application = AXUIElementCreateApplication(owner)
-        AXUIElementSetMessagingTimeout(application, 0.05)
-        var found: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &found) == .success,
-              let first = found else { return [] }
-        var actualOwner: pid_t = 0
-        guard AXUIElementGetPid(first, &actualOwner) == .success, actualOwner == owner else { return [] }
+        AXUIElementSetMessagingTimeout(application, scrollPanesOnly ? 0.08 : 0.04)
         func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
             var value: CFTypeRef?
             return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
         }
-        // A slow app must not freeze the selector while its tree is walked.
-        let deadline = ContinuousClock.now + .milliseconds(60)
-        var element: AXUIElement? = first
-        var rects: [CGRect] = []
-        for _ in 0..<24 {
+        if scrollPanesOnly {
+            // An app-scoped AX hit always returns its front window at this point.
+            // In particular, two browser windows can have identical bounds.
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]]
+            let top = list?.first { item in
+                guard item[kCGWindowOwnerPID as String] as? pid_t == owner,
+                      item[kCGWindowLayer as String] as? Int == 0,
+                      let bounds = item[kCGWindowBounds as String] as? NSDictionary,
+                      let rect = CGRect(dictionaryRepresentation: bounds) else { return false }
+                return rect.contains(point)
+            }
+            guard top?[kCGWindowNumber as String] as? CGWindowID == id else { return [] }
+            if enableAccessibility, let bundle = NSRunningApplication(processIdentifier: owner)?.bundleURL,
+               FileManager.default.fileExists(atPath: bundle.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+                || appName.contains("Chrome") || appName.contains("Chromium") {
+                for name in ["AXManualAccessibility", "AXEnhancedUserInterface"] where attribute(application, name) as? Bool != true {
+                    AXUIElementSetAttributeValue(application, name as CFString, kCFBooleanTrue)
+                }
+            }
+        }
+        func bounds(_ e: AXUIElement) -> CGRect? {
+            var p = CGPoint.zero, size = CGSize.zero
+            guard let a = attribute(e, kAXPositionAttribute), CFGetTypeID(a) == AXValueGetTypeID(),
+                  let b = attribute(e, kAXSizeAttribute), CFGetTypeID(b) == AXValueGetTypeID(),
+                  AXValueGetValue(a as! AXValue, .cgPoint, &p), AXValueGetValue(b as! AXValue, .cgSize, &size),
+                  p.x.isFinite, p.y.isFinite, size.width.isFinite, size.height.isFinite,
+                  size.width > 0, size.height > 0 else { return nil }
+            return CGRect(origin: p, size: size)
+        }
+        let deadline = ContinuousClock.now + .milliseconds(scrollPanesOnly ? 120 : 60)
+        func children(_ e: AXUIElement) -> [AXUIElement] {
+            var values: CFArray?
+            AXUIElementCopyAttributeValues(e, kAXChildrenAttribute as CFString, 0, 12, &values)
+            return values as? [AXUIElement] ?? []
+        }
+        var element: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(application, Float(point.x), Float(point.y), &element) == .success,
+              let first = element else { return [] }
+        var actualOwner: pid_t = 0
+        guard AXUIElementGetPid(first, &actualOwner) == .success, actualOwner == owner else { return [] }
+        var rects: [CGRect] = [], explicit: [CGRect] = [], inferred: [CGRect] = []
+        var wrappers: [AXUIElement] = []
+        for _ in 0..<(scrollPanesOnly ? 64 : 24) {
             guard let current = element, ContinuousClock.now < deadline else { break }
-            AXUIElementSetMessagingTimeout(current, 0.05)
-            let role = attribute(current, kAXRoleAttribute) as? String
+            AXUIElementSetMessagingTimeout(current, 0.04)
+            let role = attribute(current, kAXRoleAttribute) as? String ?? ""
             if role == kAXWindowRole || role == kAXApplicationRole { break }
-            var position = CGPoint.zero
-            var size = CGSize.zero
-            if let location = attribute(current, kAXPositionAttribute), CFGetTypeID(location) == AXValueGetTypeID(),
-               let dimensions = attribute(current, kAXSizeAttribute), CFGetTypeID(dimensions) == AXValueGetTypeID(),
-               AXValueGetValue(location as! AXValue, .cgPoint, &position),
-               AXValueGetValue(dimensions as! AXValue, .cgSize, &size),
-               position.x.isFinite, position.y.isFinite, size.width.isFinite, size.height.isFinite,
-               size.width > 0, size.height > 0 {
-                let rect = CGRect(origin: position, size: size).intersection(frame)
-                let wanted = !scrollPanesOnly || role == kAXScrollAreaRole && rect.width >= 80 && rect.height >= 80
-                if wanted && rect.contains(point) { rects.append(rect) }
+            if let raw = bounds(current), raw.contains(point) {
+                let rect = raw.intersection(frame)
+                if !scrollPanesOnly { rects.append(rect) }
+                else if rect.width >= 80, rect.height >= 80 {
+                    if frame.width - rect.width <= 8 && frame.height - rect.height <= 8 {
+                        wrappers.append(current)
+                    } else if !explicit.contains(rect), !inferred.contains(rect),
+                              ["AXScrollArea", "AXWebArea", "AXGroup", "AXList", "AXOutline", "AXTable", "AXSplitGroup"].contains(role) {
+                        let hasBar = role == kAXScrollAreaRole || ["AXVerticalScrollBar", "AXHorizontalScrollBar"].contains {
+                            attribute(current, $0).map { CFGetTypeID($0) == AXUIElementGetTypeID() } ?? false
+                        } || children(current).contains {
+                            ContinuousClock.now < deadline && attribute($0, kAXRoleAttribute) as? String == kAXScrollBarRole
+                        }
+                        if hasBar { explicit.append(rect) }
+                        else if Self.paneSized(rect, in: frame), frame.insetBy(dx: -2, dy: -2).contains(raw) {
+                            inferred.append(rect)
+                        }
+                    }
+                }
             }
             guard let parent = attribute(current, kAXParentAttribute),
                   CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
             element = (parent as! AXUIElement)
         }
-        return rects
+        guard scrollPanesOnly else { return rects }
+        // Some split views (Messages) expose only the rail and a full-width
+        // group. Offer the remaining column when the rail spans the window.
+        if explicit.isEmpty && inferred.isEmpty {
+            for wrapper in wrappers where ContinuousClock.now < deadline {
+                for child in children(wrapper) where ContinuousClock.now < deadline {
+                    guard let rail = bounds(child), let pane = Self.beside(rail, in: frame), pane.contains(point) else { continue }
+                    return [pane]
+                }
+            }
+        }
+        // A WebArea's outer scroll view often wraps a smaller viewport. Keep
+        // the wrapper as a wheel-selectable alternative.
+        let inner = inferred.filter { rect in
+            explicit.allSatisfy { $0.contains(rect) && ($0.height - rect.height > 12 || $0.width - rect.width > 32) }
+        }
+        // Prefer a viewport bounded by a header/composer to its outer
+        // column or a centered article nested in that viewport.
+        let panes = inner.filter { candidate in
+            inner.allSatisfy { other in
+                if other == candidate { return true }
+                if candidate.height >= frame.height - 8, other.height < frame.height - 8,
+                   other.minX <= candidate.minX, other.maxX >= candidate.maxX { return false }
+                if candidate.contains(other), other.width >= candidate.width * 0.90,
+                   candidate.height - other.height >= 12 { return false }
+                return !(other.contains(candidate) && other.width > candidate.width * 1.25 &&
+                         other.height < frame.height - 8 && other.height >= candidate.height)
+            }
+        }
+        return panes + explicit + inferred.filter { !panes.contains($0) }
+    }
+
+    static func paneSized(_ rect: CGRect, in window: CGRect) -> Bool {
+        rect.height >= window.height * 0.60 || (rect.width >= window.width * 0.72 && rect.height >= window.height * 0.35)
+    }
+
+    static func beside(_ rail: CGRect, in window: CGRect) -> CGRect? {
+        guard rail.height >= window.height - 8, rail.width >= 80, rail.width < window.width * 0.45,
+              window.contains(rail) else { return nil }
+        if abs(rail.minX - window.minX) <= 4 { return window.divided(atDistance: rail.width, from: .minXEdge).remainder }
+        if abs(rail.maxX - window.maxX) <= 4 { return window.divided(atDistance: rail.width, from: .maxXEdge).remainder }
+        return nil
     }
 }
 
