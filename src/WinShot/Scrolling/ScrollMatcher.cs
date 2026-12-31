@@ -86,7 +86,7 @@ public sealed class FrameSignature
         }
 
         var data = bmp.LockBits(new SD.Rectangle(0, 0, width, height),
-            ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(bmp));
         try
         {
             int workers = Math.Min(height, Math.Min(Math.Clamp(Environment.ProcessorCount, 1, 8),
@@ -618,7 +618,7 @@ public static class ScrollMatcher
         if (endX <= startX) { startX = 0; endX = width; }
 
         var data = bmp.LockBits(new SD.Rectangle(0, 0, width, height),
-            ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(bmp));
         try
         {
             ulong hash = ImageStitcher.FnvOffsetBasis;
@@ -626,8 +626,9 @@ public static class ScrollMatcher
             for (int y = step / 2; y < height; y += step)
             {
                 byte* row = (byte*)data.Scan0 + (nint)y * data.Stride;
-                for (int i = startX * 4; i < endX * 4; i += 4) // one channel stride is plenty here
-                    hash = (hash ^ row[i]) * ImageStitcher.FnvPrime;
+                // A red-on-black table can move without changing its blue channel.
+                for (int x = startX; x < endX; x++)
+                    hash = (hash ^ (((uint*)row)[x] & 0x00ffffffu)) * ImageStitcher.FnvPrime;
                 hash = (hash ^ (ulong)y) * ImageStitcher.FnvPrime;
             }
             return hash;

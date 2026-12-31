@@ -70,11 +70,11 @@ public static class ScrollingCaptureService
 {
     private const int VeryLargeThreshold = 24000;
 
-    /// <summary>Manual mode: pause between polls. A sparse-hash pre-check makes paused frames
-    /// nearly free, so the loop only pays full signature+matching cost while content is
-    /// actually moving — real cadence ~15-25 grabs/sec. Higher cadence = more overlap per
-    /// frame = comfortable-speed scrolling tracks continuously instead of needing recovery.</summary>
-    private const int ManualPollMs = 30;
+    // Budget a whole frame, including capture and matching, rather than
+    // sleeping an additional frame after an expensive grab.
+    private const int ActivePollMs = 14;
+    private const int ManualPollMs = 45;
+    private const int IdleThreshold = 5;
 
     // Only unchanged pages pay the old minimum wait. A late first paint still
     // has until the original maximum (350 + 3 * 120 ms) to finish moving.
@@ -249,7 +249,7 @@ public static class ScrollingCaptureService
         // every frame written off as "footer"). Grow only on agreement across consecutive
         // differing pairs; decay back when detections run consistently lower.
         private SD.Bitmap? _firstFrameKeep;
-        private int _midAnimationSkips;
+        private bool _retryFractionalFrame;
         private int _footerGrowCandidate;
         private int _footerGrowStreak;
         private int _footerShrinkStreak;
@@ -287,25 +287,20 @@ public static class ScrollingCaptureService
         /// again before declaring the end. Once a frame actually matches, _direction locks
         /// and neither field is consulted again.</summary>
         private bool _autoAxisHorizontal;
-        private bool _autoAxisFlipped;
-        private ulong _lastProbe;     // sparse hash of the last manual-mode frame (pause fast path)
+        private bool _probeOpposite;
+        private int _unchangedPolls;
+        private IDisposable? _timerResolution;
+        private ulong? _lastProbe;     // sparse hash of the last manual-mode frame (pause fast path)
 
         private readonly Func<SD.Rectangle, SD.Bitmap> _grab;
         private readonly Func<SD.Point> _cursor;
         /// <summary>Test seam: receives (delta, horizontal) instead of real wheel input.</summary>
         private readonly Action<int, bool>? _scrollInput;
-        /// <summary>
-        /// Upward capture: the user scrolls up from where they are and the newest content
-        /// arrives above what is already captured. Rather than teaching the stitch buffer,
-        /// the canvas profile, the dead reckoning, the retract and the sticky-band re-attach
-        /// to run backwards, every frame is flipped on the way in and the finished canvas is
-        /// flipped once on the way out. In flipped space an upward scroll IS a downward one,
-        /// so the whole engine -- matcher, seam healer, footer detector -- runs unmodified
-        /// and stays covered by the suites that already exist. A sticky header lands at the
-        /// bottom of a flipped frame, gets excluded from every seam as a "footer", and the
-        /// final flip puts it back at the top where it belongs.
-        /// </summary>
-        private readonly bool _reverse;
+        // Up and left are normalized into forward stitch coordinates. Reverse
+        // the canvas only when crossing its first edge, never on a review bounce.
+        private bool _reverse;
+        private SD.RotateFlipType Flip => _direction == ScrollDirection.Horizontal
+            ? SD.RotateFlipType.RotateNoneFlipX : SD.RotateFlipType.RotateNoneFlipY;
         private readonly Controls _controls;
         private SeamMatch _match;
         private string SizeText => HorizontalAxis
@@ -321,7 +316,7 @@ public static class ScrollingCaptureService
             _controls = controls;
             _region = region;
             _paneScoped = paneScoped;
-            _direction = presetDirection;
+            _direction = reverse && presetDirection is null ? ScrollDirection.Vertical : presetDirection;
             _autoScroll = autoScroll;
             _status = status;
             _hint = hint;
@@ -379,6 +374,7 @@ public static class ScrollingCaptureService
                 if (_ct.IsCancellationRequested) break; // Done — finalize with result
 
                 if (!Resume()) break;
+                long frameStart = Now();
                 var frame = _scrolledBeforeFrame && _lastFrame != null
                     ? PollAfterScroll(_lastFrame, GrabFrame, WaitForPoll, Now)
                     : GrabFrame();
@@ -410,12 +406,14 @@ public static class ScrollingCaptureService
                     _match = default;
                     // A sparse probe avoids a full signature and match while paused.
                     bool skip = false;
-                    if (!_scrolledBeforeFrame && (_prevSig is not null || _horizontal.Width > 0))
+                    if (!_scrolledBeforeFrame)
                     {
                         ulong probe = ScrollMatcher.SparseProbe(frame);
-                        skip = probe == _lastProbe;
+                        skip = probe == _lastProbe && !_retryFractionalFrame;
+                        _unchangedPolls = skip ? _unchangedPolls + 1 : 0;
                         _lastProbe = probe;
                     }
+                    else _lastProbe = null;
 
                     if (!skip && !(_direction == ScrollDirection.Horizontal
                         ? ProcessHorizontal(frame) : ProcessVertical(frame)))
@@ -430,7 +428,7 @@ public static class ScrollingCaptureService
 
                 if (_ct.IsCancellationRequested) break;
                 if (EscPressed()) { discard = true; break; }
-                if (!Resume() || !Pace()) break; // injects auto-scroll or sleeps the manual poll
+                if (!Resume() || !Pace(Now() - frameStart)) break; // injects auto-scroll or sleeps the manual poll
             }
 
             if (!discard)
@@ -445,9 +443,13 @@ public static class ScrollingCaptureService
             var result = horizontal ? _horizontal.Take() : _stitch.Take();
             try
             {
+                Unflip(result);
                 if (!horizontal && result is not null)
+                {
+                    Unflip(_firstFrameKeep);
                     DeduplicateStaticRails(result);
-                return Unflip(result);
+                }
+                return result;
             }
             catch
             {
@@ -458,6 +460,7 @@ public static class ScrollingCaptureService
 
         public void Dispose()
         {
+            _timerResolution?.Dispose();
             _lastFrame?.Dispose();
             _firstFrameKeep?.Dispose();
             _horizontal.Dispose();
@@ -470,7 +473,7 @@ public static class ScrollingCaptureService
         private SD.Bitmap? Unflip(SD.Bitmap? image)
         {
             if (_reverse)
-                image?.RotateFlip(SD.RotateFlipType.RotateNoneFlipY);
+                image?.RotateFlip(Flip);
             return image;
         }
 
@@ -482,7 +485,7 @@ public static class ScrollingCaptureService
             try
             {
                 // The stored pre-scroll frame is already in stitch coordinates.
-                if (_reverse) frame.RotateFlip(SD.RotateFlipType.RotateNoneFlipY);
+                if (_reverse) frame.RotateFlip(Flip);
                 return frame;
             }
             catch
@@ -508,12 +511,58 @@ public static class ScrollingCaptureService
                 return true;
             }
 
+            bool retrying = _retryFractionalFrame;
+            _retryFractionalFrame = false;
             bool identical = ScrollMatcher.Identical(_prevSig, sig);
+            if (identical && _direction is null && _state == Track.Lost)
+            {
+                _state = Track.Tracking;
+                SetHint(ScrollHint.None);
+            }
             if (!identical)
                 _match = MeasureSeam(frame, false, _runningHeader, _runningFooter);
+            if (!identical && _match.Offset == 0 && (_state != Track.Lost || _direction is null))
+            {
+                var back = MeasureSeam(frame, false, _runningHeader, _runningFooter, backward: true);
+                if (back.Offset == 0 && !back.Ambiguous && !_match.Ambiguous)
+                {
+                    int d = ScrollMatcher.FindOffset(sig, _prevSig, _runningHeader, _runningFooter);
+                    if (d > 0) back = new SeamMatch(d, 0, 0, false);
+                }
+                if (back.Offset > 0)
+                {
+                    _direction = ScrollDirection.Vertical;
+                    int position = _state == Track.Reviewing ? _reviewPos :
+                        _canvas.Height + _runningFooter - sig.Height;
+                    if (position >= back.Offset)
+                    {
+                        _state = Track.Reviewing;
+                        _reviewPos = position - back.Offset;
+                        SetHint(ScrollHint.AlreadyCaptured);
+                        var inset = _verticalLeftMatchInset > 0 || _verticalRightMatchInset > 0
+                            ? FrameSignature.Build(frame, _verticalLeftMatchInset, _verticalRightMatchInset) : sig;
+                        FinishVerticalFrame(frame, sig, inset);
+                        return true;
+                    }
+                    ReverseCanvas(frame);
+                    sig = matchSig = FrameSignature.Build(frame);
+                    _match = back with { Offset = back.Offset - position };
+                    // The adjacent pair moved farther than the new overhang.
+                    // Band detection needs the actual displacement, so reuse the
+                    // established bands when crossing from inside the canvas.
+                    if (_stitchedFrames > 1)
+                    {
+                        if (_verticalLeftMatchInset > 0 || _verticalRightMatchInset > 0)
+                            matchSig = FrameSignature.Build(frame, _verticalLeftMatchInset, _verticalRightMatchInset);
+                        AppendVertical(frame, matchSig, _match.Offset, _runningHeader, _runningFooter);
+                        FinishVerticalFrame(frame, sig, matchSig);
+                        return _stitch.Height < _verticalLimit || EndAtCap();
+                    }
+                }
+            }
             // Sparse sideways movement can look like a local update to the vertical
             // tracker. Try the input axis before refreshing away the last frame.
-            if (!identical && _direction is null && _autoAxisHorizontal &&
+            if (!identical && _direction is null && _match.Offset == 0 &&
                 LockHorizontalIfMatched(frame, out bool keepGoing))
                 return keepGoing;
             if (identical ||
@@ -542,22 +591,23 @@ public static class ScrollingCaptureService
                 {
                     if (++_identicalStreak >= EndOfContentStreak && !TryNextMethod())
                     {
-                        Log.Info($"Scroll: end — reached bottom at {_stitch.Height}px ({_stitchedFrames} frames, method={_method})");
-                        _status($"Reached the bottom — {_stitch.Height}px");
+                        Log.Info($"Scroll: end — reached {(_reverse ? "top" : "bottom")} at {_stitch.Height}px ({_stitchedFrames} frames, method={_method})");
+                        _status($"Reached the {(_reverse ? "top" : "bottom")} — {_stitch.Height}px");
                         return false;
                     }
                 }
-                else if (++_noEffectStreak >= 2 && !TryNextMethod())
+                else if (++_noEffectStreak >= (_everMoved ? 2 : 1) && !TryNextMethod())
                 {
                     Log.Info($"Scroll: end — no input method moved the content ({_stitch.Height}px, everMoved={_everMoved})");
                     _status(_everMoved
-                        ? $"Reached the bottom — {_stitch.Height}px"
+                        ? $"Reached the {(_reverse ? "top" : "bottom")} — {_stitch.Height}px"
                         : $"Nothing to scroll (or content can't be scrolled here) — {_stitch.Height}px");
                     return false;
                 }
                 return true;
             }
             _identicalStreak = 0;
+            if (_match.Offset > 0) _probeOpposite = false;
 
             // Sidebars can dominate row matching even though the document beneath them moves.
             // Same-position evidence is only a provisional crop; a measured vertical shift
@@ -598,7 +648,7 @@ public static class ScrollingCaptureService
             }
             int header = _runningHeader;
             int footer = _runningFooter;
-            if (matchedOffset > 0 && _lastFrame is not null)
+            if (matchedOffset > 0 && _lastFrame is not null && _state == Track.Tracking)
             {
                 FixedBands refined = FixedRegionDetector.DetectVertical(_lastFrame, frame, matchedOffset);
                 StationaryViewportRegions refinedRegions = StationaryViewportDetector.Detect(
@@ -677,6 +727,19 @@ public static class ScrollingCaptureService
             // before detection (frame 1's bottom, or any append made with a smaller band)
             // carry the footer misclassified as body — and they sit exactly at the stitch
             // tail. Retract them; AttachFooterOnce puts the footer back at the very end.
+            // When the footer shrinks, recover the exposed rows from the
+            // current overlap before appending. Otherwise every shrink
+            // silently shortens the canvas by the difference.
+            if (footer < _runningFooter && matchedOffset > 0)
+            {
+                int from = sig.Height - _runningFooter - matchedOffset;
+                int rows = Math.Min(_runningFooter - footer, _verticalLimit - _stitch.Height);
+                if (from < header) return UncertainJoin();
+                _stitch.Append(frame, from, rows);
+                _canvas.Append(matchSig, from, rows);
+                _strip?.Append(frame, from, rows);
+                _runningFooter = footer;
+            }
             if (footer > _runningFooter && _stitch.Height > 1)
             {
                 int delta = Math.Min(footer - _runningFooter, _stitch.Height - 1);
@@ -688,8 +751,6 @@ public static class ScrollingCaptureService
 
             if (_match.Ambiguous && _state == Track.Tracking)
             {
-                if (_direction is null && LockHorizontalIfMatched(frame, out bool locked))
-                    return locked;
                 return UncertainJoin();
             }
 
@@ -701,10 +762,8 @@ public static class ScrollingCaptureService
                 if (dv > 0)
                 {
                     _direction = ScrollDirection.Vertical;
-                    // Locate against the canvas (frame 1) rather than blindly appending: if
-                    // frames scrolled past without aligning while direction was unknown, a
-                    // prev-frame append here would stitch across a content gap.
-                    if (_framesSeen == 2 && _match.Offset > 0)
+                    // Until the axis locks we retain frame one as the anchor.
+                    if (_state == Track.Tracking && _match.Offset > 0)
                     {
                         AppendVertical(frame, matchSig, dv, header, footer);
                         if (auto) Recalibrate(dv);
@@ -713,19 +772,22 @@ public static class ScrollingCaptureService
                     FinishVerticalFrame(frame, sig, matchSig);
                     return _stitch.Height < _verticalLimit || EndAtCap();
                 }
-                if (!_autoAxisHorizontal && LockHorizontalIfMatched(frame, out bool horizontal))
-                    return horizontal;
-                FinishVerticalFrame(frame, sig, matchSig);
-                return true; // keep watching; direction still unknown
+                // No shared content yet. Keep frame one as the anchor so a
+                // later pair beyond a gap cannot silently replace the start.
+                if (auto) _state = Track.Lost;
+                SetHint(ScrollHint.SlowDown);
+                return true;
             }
 
             // A large fractional NCC peak means this frame was grabbed MID smooth-scroll
             // animation — appending it would tear the join by the sub-pixel drift. Skip it
-            // once; the next poll grabs the settled frame. (Exact-tier matches never flag.)
+            // once only if another similar step will leave ample overlap. Never send
+            // a second auto step before accepting the settled result of the first.
             if (_match.Offset == 0 && matchedOffset > 0 && _state == Track.Tracking &&
-                ScrollMatcher.LastPeakFraction > 0.25f && _midAnimationSkips < 2)
+                !auto && ScrollMatcher.LastPeakFraction > 0.25f && !retrying &&
+                matchedOffset * 3 < sig.Height - header - footer)
             {
-                _midAnimationSkips++;
+                _retryFractionalFrame = true;
                 Log.Info($"Scroll: mid-animation frame (peak fraction {ScrollMatcher.LastPeakFraction:0.00}) — re-grabbing");
                 return true;
             }
@@ -736,7 +798,6 @@ public static class ScrollingCaptureService
                     int d = matchedOffset;
                     if (d > 0)
                     {
-                        _midAnimationSkips = 0;
                         AppendVertical(frame, matchSig, d, header, footer);
                         if (auto)
                             Recalibrate(d);
@@ -777,9 +838,10 @@ public static class ScrollingCaptureService
             keepGoing = true;
             FixedBands bands = FixedRegionDetector.DetectHorizontal(_lastFrame!, frame);
             int dh = MeasureSeam(frame, true, bands.Leading, bands.Trailing).Offset;
-            if (dh <= 0)
+            if (dh <= 0 && MeasureSeam(frame, true, bands.Leading, bands.Trailing, backward: true).Offset <= 0)
                 return false;
             _direction = ScrollDirection.Horizontal;
+            _state = Track.Tracking;
             AdoptFirstHorizontalFrame(_lastFrame!);
             _stitch.Dispose();
             keepGoing = ProcessHorizontal(frame);
@@ -839,22 +901,24 @@ public static class ScrollingCaptureService
             _columnMovedEvidence ??= new int[width];
             var prevData = previous.LockBits(new SD.Rectangle(0, 0, width, height),
                 System.Drawing.Imaging.ImageLockMode.ReadOnly,
-                System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                ImageStitcher.ReadFormat(previous));
             System.Drawing.Imaging.BitmapData? currData = null;
             try
             {
                 currData = current.LockBits(new SD.Rectangle(0, 0, width, height),
                     System.Drawing.Imaging.ImageLockMode.ReadOnly,
-                    System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    ImageStitcher.ReadFormat(current));
                 int samples = (width + 3) / 4;
                 var prevSampled = new int[samples]; // luma of the previous sampled row
                 var matchInf = new int[samples];
                 var informative = new int[samples];
+                var stationary = new int[samples];
                 bool havePrevSampled = false;
                 for (int y = yStart; y < yEnd; y += 4)
                 {
                     byte* rowC = (byte*)currData.Scan0 + (nint)y * currData.Stride;
                     byte* rowP = (byte*)prevData.Scan0 + (nint)(y + offset) * prevData.Stride;
+                    byte* sameRow = (byte*)prevData.Scan0 + (nint)y * prevData.Stride;
                     for (int x = 0; x < samples; x++)
                     {
                         int i = x * 16;
@@ -865,6 +929,7 @@ public static class ScrollingCaptureService
                         if (havePrevSampled && Math.Abs(luma - prevSampled[x]) > 10)
                         {
                             informative[x]++;
+                            if (*(uint*)(rowC + i) == *(uint*)(sameRow + i)) stationary[x]++;
                             if (Math.Abs(rowC[i] - rowP[i]) <= 12 &&
                                 Math.Abs(rowC[i + 1] - rowP[i + 1]) <= 12 &&
                                 Math.Abs(rowC[i + 2] - rowP[i + 2]) <= 12)
@@ -880,6 +945,9 @@ public static class ScrollingCaptureService
                     if (informative[x] < 5)
                         continue; // flat column — neutral, votes for nothing
                     bool moved = matchInf[x] >= informative[x] * 85 / 100;
+                    // A perfectly periodic background can match both positions.
+                    // It proves neither a rail nor a moving document column.
+                    if (moved && stationary[x] == informative[x]) continue;
                     for (int k = x * 4; k < Math.Min(width, (x + 1) * 4); k++)
                     {
                         if (moved)
@@ -1076,7 +1144,10 @@ public static class ScrollingCaptureService
             // TRUE content at that alignment, so overwrite the bottom of the overlap with it.
             // Scroll is top-down, so only the final frame's stamp survives — once, at the
             // true bottom. Top rows stay append-only: that is what keeps sticky headers out.
-            int overlapAbove = srcStart - header;
+            // Keep the leading edge of the previous overlap. A header can
+            // gain a shadow on the first tick, and rounded corners do not
+            // occupy enough columns to qualify as a full-width fixed band.
+            int overlapAbove = Math.Max(0, srcStart - header - 16);
             int heal = Math.Min(Math.Min(overlapAbove, _match.Offset == offset
                 ? sig.Height : sig.Height / 4), _stitch.Height);
             // Adaptive seam: extend the heal zone upward through rows where the canvas
@@ -1103,6 +1174,7 @@ public static class ScrollingCaptureService
                     agreeRun++;
                 }
             }
+            _probeOpposite = false;
             _stitch.Append(frame, srcStart, newRows, heal);
             if (heal > 0)
                 _canvas.Overwrite(sig, srcStart - heal, heal, _stitch.Height - newRows - heal);
@@ -1148,29 +1220,21 @@ public static class ScrollingCaptureService
             ScrollMethod? next = _method switch
             {
                 ScrollMethod.WheelInput => ScrollMethod.WheelMessage,
-                ScrollMethod.WheelMessage when !HorizontalAxis => ScrollMethod.PageKey,
+                ScrollMethod.WheelMessage when !HorizontalAxis && !_paneScoped => ScrollMethod.PageKey,
                 _ => null,
             };
             if (next is null)
             {
-                // Every input method moved nothing and no axis was ever locked, so the
-                // region may simply scroll the other way. Auto-Scroll is one button, so
-                // discovering that is the loop's job: flip the axis and run the ladder
-                // again. A locked direction never gets here.
-                if (_direction is null && !_autoAxisFlipped)
-                {
-                    _autoAxisFlipped = true;
-                    _autoAxisHorizontal = !_autoAxisHorizontal;
-                    Log.Info($"Scroll: no vertical movement — probing the {(_autoAxisHorizontal ? "horizontal" : "vertical")} axis");
-                    _method = ScrollMethod.WheelInput;
-                    _methodProducedMovement = false;
-                    _noEffectStreak = 0;
-                    _identicalStreak = 0;
-                    _pxPerNotch = 0;
-                    _notches = 1;
-                    return true;
-                }
-                return false;
+                // At the bottom of a chat or the right edge of a table,
+                // probe the opposite sign before giving up on this axis.
+                // Once anything is stitched, an end is final.
+                if (_everMoved || _stitchedFrames > 1 || _reverse ||
+                    (_probeOpposite && (_direction is not null || _autoAxisHorizontal)))
+                    return false;
+                if (_probeOpposite)
+                    _autoAxisHorizontal = true;
+                _probeOpposite = !_probeOpposite;
+                next = ScrollMethod.WheelInput;
             }
             Log.Info($"Scroll: input method {_method} had no effect — switching to {next}");
             _method = next.Value;
@@ -1225,7 +1289,8 @@ public static class ScrollingCaptureService
         /// </summary>
         private void ProcessReviewing(SD.Bitmap frame, FrameSignature sig, int header, int footer, bool auto)
         {
-            int d = _reviewPos >= 0 ? ScrollMatcher.FindOffset(_prevMatchSig!, sig, header, footer) : 0;
+            int d = _match.Offset > 0 ? _match.Offset :
+                _reviewPos >= 0 ? ScrollMatcher.FindOffset(_prevMatchSig!, sig, header, footer) : 0;
             if (d > 0)
             {
                 _reviewPos += d;
@@ -1353,7 +1418,11 @@ public static class ScrollingCaptureService
                 return true;
             }
 
-            if (ImageStitcher.FramesIdentical(_lastFrame!, frame))
+            bool identical = ImageStitcher.FramesIdentical(_lastFrame!, frame);
+            if (!identical) _match = MeasureSeam(frame, true, _runningLeftBand, _runningRightBand);
+            if (identical || (_state == Track.Tracking && _match is { Offset: 0, Ambiguous: false } &&
+                ViewportContent.LocalChange(_lastFrame!, frame) &&
+                MeasureSeam(frame, true, _runningLeftBand, _runningRightBand, backward: true).Offset == 0))
             {
                 if (!auto || _state != Track.Tracking)
                     return true;
@@ -1366,7 +1435,7 @@ public static class ScrollingCaptureService
                         return false;
                     }
                 }
-                else if (++_noEffectStreak >= 2 && !TryNextMethod())
+                else if (++_noEffectStreak >= (_everMoved ? 2 : 1) && !TryNextMethod())
                 {
                     _status(_everMoved
                         ? $"Reached the end — {_horizontal.Width}px wide"
@@ -1377,8 +1446,29 @@ public static class ScrollingCaptureService
             }
             _identicalStreak = 0;
 
-            _match = MeasureSeam(frame, true, _runningLeftBand, _runningRightBand);
             int offset = _match.Offset;
+            if (offset == 0 && _state != Track.Lost)
+            {
+                var back = MeasureSeam(frame, true, _runningLeftBand, _runningRightBand, backward: true);
+                if (back.Offset > 0)
+                {
+                    int position = _state == Track.Reviewing ? _horizontalReviewPos :
+                        _horizontalCanvas.Width + _runningRightBand - frame.Width;
+                    if (position >= back.Offset)
+                    {
+                        _state = Track.Reviewing;
+                        _horizontalReviewPos = position - back.Offset;
+                        SetHint(ScrollHint.AlreadyCaptured);
+                        _lastFrame!.Dispose();
+                        _lastFrame = frame;
+                        return true;
+                    }
+                    ReverseCanvas(frame);
+                    Array.Reverse(columns);
+                    offset = back.Offset - position;
+                    _match = back with { Offset = offset };
+                }
+            }
             if (_match.Ambiguous && _state == Track.Tracking)
                 return UncertainJoin();
             if (offset == 0)
@@ -1391,7 +1481,7 @@ public static class ScrollingCaptureService
             }
             int left = _runningLeftBand;
             int right = _runningRightBand;
-            if (offset > 0)
+            if (offset > 0 && _state == Track.Tracking && _horizontalReviewPos < 0)
             {
                 FixedBands refined = FixedRegionDetector.DetectHorizontal(_lastFrame!, frame, offset);
                 left = Math.Min(Math.Max(_runningLeftBand, refined.Leading), frame.Width / 3);
@@ -1462,6 +1552,7 @@ public static class ScrollingCaptureService
             int newColumns = Math.Min(offset, _horizontalLimit - _horizontal.Width);
             if (newColumns <= 0) return;
             int sourceX = Math.Max(left, frame.Width - right - offset);
+            _probeOpposite = false;
             _horizontal.Append(frame, sourceX, newColumns);
             _horizontalCanvas.Append(columns, sourceX, newColumns);
             _horizontalStrip?.Append(frame, sourceX, newColumns);
@@ -1507,7 +1598,7 @@ public static class ScrollingCaptureService
 
         private void ProcessHorizontalReviewing(SD.Bitmap frame, ulong[] columns, int left, int right, bool auto)
         {
-            int offset = MeasureSeam(frame, true, left, right).Offset;
+            int offset = _match.Offset;
             if (offset > 0 && _horizontalReviewPos >= 0)
             {
                 _horizontalReviewPos += offset;
@@ -1530,18 +1621,70 @@ public static class ScrollingCaptureService
         {
             int bodyColumns = columns.Length - left - right;
             int overhang = _horizontalReviewPos + left + bodyColumns - _horizontalCanvas.Width;
-            if (overhang <= 0) return false;
+            if (overhang < 0) return false;
+            if (overhang == 0)
+            {
+                _state = Track.Tracking;
+                _horizontalReviewPos = -1;
+                SetHint(ScrollHint.None);
+                return true;
+            }
             AppendHorizontal(frame, columns, Math.Min(overhang, bodyColumns), left, right);
             _horizontalReviewPos = -1;
             return true;
         }
 
-        private SeamMatch MeasureSeam(SD.Bitmap frame, bool horizontal, int leading, int trailing)
+        // The old trailing chrome becomes leading chrome. Restore it once
+        // before turning the canvas around, then exclude the new trailing
+        // chrome. Rebuild the profile because gradient energy is directional.
+        private void ReverseCanvas(SD.Bitmap frame)
+        {
+            AttachTrailingBandOnce();
+            _reverse = !_reverse;
+            _probeOpposite = false;
+            _state = Track.Tracking;
+            _lastProbe = null;
+            frame.RotateFlip(Flip);
+            _lastFrame!.RotateFlip(Flip);
+            if (_direction == ScrollDirection.Horizontal)
+            {
+                using var image = _horizontal.Take()!;
+                image.RotateFlip(Flip);
+                (_runningLeftBand, _runningRightBand) = (_runningRightBand, _runningLeftBand);
+                int count = image.Width - _runningRightBand;
+                _horizontal.Retract(_horizontal.Width);
+                _horizontalCanvas.Retract(_horizontalCanvas.Width);
+                _horizontalStrip?.Clear();
+                _horizontal.Append(image, 0, count);
+                _horizontalCanvas.Append(ImageStitcher.ComputeColumnHashes(image), 0, count);
+                _horizontalStrip?.Append(image, 0, count);
+            }
+            else
+            {
+                using var image = _stitch.Take()!;
+                image.RotateFlip(Flip);
+                _firstFrameKeep?.RotateFlip(Flip);
+                (_runningHeader, _runningFooter) = (_runningFooter, _runningHeader);
+                int count = image.Height - _runningFooter;
+                _stitch.Retract(_stitch.Height);
+                _canvas.Retract(_canvas.Height);
+                _strip?.Clear();
+                _stitch.Append(image, 0, count);
+                _canvas.Append(FrameSignature.Build(image, _verticalLeftMatchInset, _verticalRightMatchInset), 0, count);
+                _strip?.Append(image, 0, count);
+                _prevSig = FrameSignature.Build(_lastFrame);
+                _prevMatchSig = _prevSig;
+            }
+        }
+
+        private SeamMatch MeasureSeam(SD.Bitmap frame, bool horizontal, int leading, int trailing, bool backward = false)
         {
             int length = horizontal ? frame.Width : frame.Height;
             if (_consensus is null || _consensus.First.Length < length)
                 _consensus = new ScrollConsensus.Workspace(length);
-            return ScrollConsensus.Measure(_lastFrame!, frame, horizontal, leading, trailing, _consensus);
+            return backward
+                ? ScrollConsensus.Measure(frame, _lastFrame!, horizontal, leading, trailing, _consensus)
+                : ScrollConsensus.Measure(_lastFrame!, frame, horizontal, leading, trailing, _consensus);
         }
 
         private void RecalibrateHorizontal(int measuredOffset)
@@ -1579,13 +1722,21 @@ public static class ScrollingCaptureService
 
         /// <summary>End-of-iteration pacing: injects auto-scroll (cursor permitting) or sleeps
         /// the manual poll. Returns false to end the capture (auto-recovery gave up).</summary>
-        private bool Pace()
+        private bool Pace(long frameMs)
         {
             bool hasFrame = _direction == ScrollDirection.Horizontal
                 ? _horizontal.Width > 0
                 : _prevSig is not null;
 
             bool wantAuto = _autoScroll() && hasFrame;
+            bool active = !wantAuto && _unchangedPolls < IdleThreshold;
+            if (active && _controls.AdvanceTime is null)
+                _timerResolution ??= Motion.Acquire();
+            else
+            {
+                _timerResolution?.Dispose();
+                _timerResolution = null;
+            }
 
             if (wantAuto && !ScrollAutoScrollGate.MayInject(
                     _method == ScrollMethod.WheelInput, _region, _cursor()))
@@ -1631,7 +1782,8 @@ public static class ScrollingCaptureService
             }
 
             _scrolledBeforeFrame = false;
-            return Sleep(ManualPollMs);
+            int remaining = (active ? ActivePollMs : ManualPollMs) - (int)frameMs;
+            return remaining <= 0 || Sleep(remaining);
         }
 
         /// <summary>Injects one auto-scroll step using the current input-ladder method.
@@ -1644,14 +1796,15 @@ public static class ScrollingCaptureService
             _lastSentNotches = up ? 0 : notches; // dead-reckoning only advances downward
             int sign = horizontal ? 1 : -1;
             if (up) sign = -sign;
-            if (_reverse) sign = -sign; // the page has to move the other way to reveal more
+            if (_reverse || _probeOpposite) sign = -sign; // the page has to move the other way to reveal more
             int delta = WheelDelta * notches * sign;
             if (_scrollInput is not null)
             {
                 _scrollInput(delta, horizontal);
                 return;
             }
-            int centerX = _region.X + _region.Width / 2, centerY = _region.Y + _region.Height / 2;
+            var targetPoint = ScrollProbe.ProbePoint(_region, _cursor());
+            int centerX = targetPoint.X, centerY = targetPoint.Y;
             switch (_method)
             {
                 case ScrollMethod.WheelInput:
@@ -1664,7 +1817,7 @@ public static class ScrollingCaptureService
                     break;
 
                 case ScrollMethod.WheelMessage:
-                    // Post the wheel message straight to the window under the region center —
+                    // Post the wheel message straight to the window under the selected point —
                     // bypasses input routing entirely (no cursor/focus dependence). Chrome,
                     // Edge and Electron handle it on their deepest child (the render widget),
                     // which is exactly what WindowFromPoint returns.
@@ -1692,7 +1845,7 @@ public static class ScrollingCaptureService
                         IntPtr root = GetAncestor(target, GA_ROOT);
                         SetForegroundWindow(root);
                         if (GetForegroundWindow() == root)
-                            SendKeyTap(up ? VkPrior : VkNext);
+                            SendKeyTap(delta > 0 ? VkPrior : VkNext);
                         else
                             Log.Info("Scroll: PageKey skipped — couldn't focus the target window");
                     }
@@ -1713,7 +1866,7 @@ public static class ScrollingCaptureService
             try
             {
                 if (_controls.AdvanceTime is { } advance) advance(ms);
-                else Task.Delay(ms, _ct).GetAwaiter().GetResult();
+                else _ct.WaitHandle.WaitOne(ms);
                 return true;
             }
             catch (OperationCanceledException)
@@ -2073,6 +2226,8 @@ public static class ScrollingCaptureService
             _used = Math.Max(0, _used - scaled);
         }
 
+        public void Clear() => _used = 0;
+
         public SD.Bitmap? SnapshotWhole()
         {
             if (_strip is null || _used == 0) return null;
@@ -2157,6 +2312,8 @@ public static class ScrollingCaptureService
             int scaled = Math.Max(1, (int)Math.Round(sourceRows * _scale));
             _used = Math.Max(0, _used - scaled);
         }
+
+        public void Clear() => _used = 0;
 
         /// <summary>The WHOLE growing capture, downscaled to fit the preview box — CleanShot
         /// shows the entire stitched image shrinking as it grows, and that overview (not just

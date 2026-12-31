@@ -9,7 +9,7 @@ namespace WinShot.Scrolling;
 public enum PaneSource
 {
     None,
-    /// <summary>A real child HWND with a vertical scrollbar — exact and trustworthy.</summary>
+    /// <summary>A real child HWND with a scrollbar — exact and trustworthy.</summary>
     Win32Exact,
     /// <summary>UIA ScrollPattern from a first-party framework (WPF/WinUI) — trustworthy.</summary>
     UiaVerified,
@@ -18,12 +18,17 @@ public enum PaneSource
     UiaUnverified,
 }
 
-public readonly record struct PaneInfo(SD.Rectangle RectPx, PaneSource Source);
+public readonly record struct PaneInfo(SD.Rectangle RectPx, PaneSource Source)
+{
+    // A vertical probe over a horizontal-only table can scroll the outer
+    // document instead. Give its own wheel axis first chance.
+    internal bool HorizontalOnly { get; init; }
+}
 
 /// <summary>
 /// Answers "which rectangle scrolls when the wheel turns at this point?" without touching
 /// pixels: Tier 0 asks Win32 directly (child HWND with a real scrollbar — free and exact);
-/// Tier 1 asks the UI Automation tree for the nearest vertically scrollable ancestor, waking
+/// Tier 1 asks the UI Automation tree for the nearest scrollable ancestor, waking
 /// Chromium's lazily-built accessibility tree first. Callers treat any answer as a HINT —
 /// the wheel probe (ScrollProbe) remains the ground truth for what actually moves.
 /// ponytail: managed System.Windows.Automation behind our own timeout; swap to raw COM
@@ -33,6 +38,7 @@ public static class ScrollPaneDetector
 {
     private const int UiaRootObjectId = -25;
     private const uint ObjIdVScroll = 0xFFFFFFFB; // OBJID_VSCROLL
+    private const uint ObjIdHScroll = 0xFFFFFFFA; // OBJID_HSCROLL
     private const int WmGetObject = 0x003D;
 
     /// <summary>
@@ -217,7 +223,7 @@ public static class ScrollPaneDetector
     }
 
     /// <summary>Walks to the deepest real child under the point, then back up looking for a
-    /// window that owns a vertical scrollbar. Modern single-HWND apps simply return null.</summary>
+    /// window that owns a scrollbar. Modern single-HWND apps simply return null.</summary>
     private static SD.Rectangle? Win32ScrollablePane(IntPtr root, SD.Point p)
     {
         var chain = new List<IntPtr> { root };
@@ -236,13 +242,14 @@ public static class ScrollPaneDetector
         for (int i = chain.Count - 1; i >= 0; i--)
         {
             IntPtr hwnd = chain[i];
-            bool hasStyle = ((long)GetWindowLongPtr(hwnd, -16 /* GWL_STYLE */) & 0x00200000 /* WS_VSCROLL */) != 0;
+            bool hasStyle = ((long)GetWindowLongPtr(hwnd, -16 /* GWL_STYLE */) & 0x00300000 /* WS_VSCROLL | WS_HSCROLL */) != 0;
             bool hasBar = false;
             if (!hasStyle)
             {
                 var sbi = new ScrollBarInfo { cbSize = Marshal.SizeOf<ScrollBarInfo>() };
-                hasBar = GetScrollBarInfo(hwnd, ObjIdVScroll, ref sbi) &&
+                bool Visible(uint id) => GetScrollBarInfo(hwnd, id, ref sbi) &&
                     (sbi.rgstate0 & 0x8000 /* STATE_SYSTEM_INVISIBLE */) == 0;
+                hasBar = Visible(ObjIdVScroll) || Visible(ObjIdHScroll);
             }
             if ((hasStyle || hasBar) && GetWindowRect(hwnd, out Rect r))
             {
@@ -296,9 +303,9 @@ public static class ScrollPaneDetector
             var walker = TreeWalker.RawViewWalker;
             for (int hops = 0; element is not null && hops < 20; hops++)
             {
-                if (TryGetVerticalScrollRect(element, p) is SD.Rectangle rect)
+                if (TryGetScrollRect(element, p, out bool horizontalOnly) is SD.Rectangle rect)
                     return new PaneInfo(rect,
-                        chromium ? PaneSource.UiaUnverified : PaneSource.UiaVerified);
+                        chromium ? PaneSource.UiaUnverified : PaneSource.UiaVerified) { HorizontalOnly = horizontalOnly };
                 try
                 {
                     element = walker.GetParent(element);
@@ -312,13 +319,16 @@ public static class ScrollPaneDetector
         return null;
     }
 
-    private static SD.Rectangle? TryGetVerticalScrollRect(AutomationElement element, SD.Point p)
+    private static SD.Rectangle? TryGetScrollRect(AutomationElement element, SD.Point p, out bool horizontalOnly)
     {
+        horizontalOnly = false;
         try
         {
             if (!element.TryGetCurrentPattern(ScrollPattern.Pattern, out object patternObj) ||
-                patternObj is not ScrollPattern scroll || !scroll.Current.VerticallyScrollable)
+                patternObj is not ScrollPattern scroll)
                 return null;
+            horizontalOnly = !scroll.Current.VerticallyScrollable;
+            if (horizontalOnly && !scroll.Current.HorizontallyScrollable) return null;
             System.Windows.Rect r = element.Current.BoundingRectangle;
             if (r.IsEmpty || r.Width < 80 || r.Height < 80)
                 return null;

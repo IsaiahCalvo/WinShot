@@ -5,9 +5,9 @@ namespace WinShot.Scrolling;
 /// unless preset, and auto vs. manual is a live toggle on the controls bar.</summary>
 public enum ScrollDirection
 {
-    /// <summary>Content scrolls down; the stitch grows taller.</summary>
+    /// <summary>Content scrolls down or up; the stitch grows taller.</summary>
     Vertical,
 
-    /// <summary>Content scrolls right; the stitch grows wider.</summary>
+    /// <summary>Content scrolls right or left; the stitch grows wider.</summary>
     Horizontal,
 }

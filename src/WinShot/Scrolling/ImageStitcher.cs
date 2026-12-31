@@ -11,6 +11,13 @@ namespace WinShot.Scrolling;
 /// </summary>
 public static class ImageStitcher
 {
+    // BitBlt supplies 32bpp RGB. Requesting ARGB for every read makes GDI+
+    // convert the entire viewport on every pass, even for a sparse idle probe.
+    // Copies into the output still request ARGB to materialize opaque alpha.
+    internal static PixelFormat ReadFormat(SD.Bitmap bitmap) =>
+        bitmap.PixelFormat == PixelFormat.Format32bppRgb
+            ? PixelFormat.Format32bppRgb : PixelFormat.Format32bppArgb;
+
     internal const ulong FnvOffsetBasis = 14695981039346656037UL;
     internal const ulong FnvPrime = 1099511628211UL;
 
@@ -117,10 +124,10 @@ public static class ImageStitcher
         int margin = FrameSignature.SideMargin(width);
         int bytes = (width - 2 * margin) * 4;
         var bounds = new SD.Rectangle(0, 0, width, height);
-        var first = a.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var first = a.LockBits(bounds, ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(a));
         try
         {
-            var second = b.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            var second = b.LockBits(bounds, ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(b));
             try
             {
                 // SequenceEqual vectorizes contiguous bytes and stops at the first change.
@@ -219,7 +226,7 @@ public static class ImageStitcher
         int margin = FrameSignature.SideMargin(width);
         int bytes = (width - 2 * margin) * 4;
         var data = bmp.LockBits(new SD.Rectangle(0, 0, width, height),
-            ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(bmp));
         try
         {
             var hashes = new ulong[height];
@@ -270,7 +277,7 @@ public static class ImageStitcher
         int width = bmp.Width, height = bmp.Height;
         int margin = FrameSignature.SideMargin(height);
         var data = bmp.LockBits(new SD.Rectangle(0, 0, width, height),
-            ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(bmp));
         try
         {
             var hashes = new ulong[width];

@@ -30,7 +30,10 @@ internal static class ScrollCalibration
 
         int desiredNotches = targetMovement == 0 ? 0 : Math.Max(1,
             (int)Math.Round(targetMovement / Math.Max(1, pixelsPerNotch)));
-        int maxSafeNotches = (int)Math.Floor(maxSafeMovement / Math.Max(1, pixelsPerNotch));
+        // A clipped last step must not enlarge the next wheel burst if lazy
+        // content arrives. Conversely, react immediately to acceleration.
+        double safetyRate = Math.Max(previousPixelsPerNotch, measuredPerNotch);
+        int maxSafeNotches = (int)Math.Floor(maxSafeMovement / Math.Max(1, safetyRate));
         bool canPreserveOverlap = maxSafeNotches >= 1;
         int notches = canPreserveOverlap
             ? Math.Clamp(Math.Min(desiredNotches, maxSafeNotches), 1, 8)

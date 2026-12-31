@@ -1,6 +1,7 @@
 mod blur;
 mod png;
 mod resize;
+pub mod scroll;
 
 pub use blur::blur;
 pub use png::{read_project_png, swap_red_blue_in_place, write_png};

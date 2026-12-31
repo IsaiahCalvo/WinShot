@@ -7,9 +7,8 @@ namespace WinShot.Scrolling;
 
 /// <summary>
 /// Ground truth for "which part of this region actually scrolls": grab two frames with no
-/// input (whatever changes by itself is animation, not scrolling — mask it), inject ONE
-/// wheel notch, grab again, and take the bounding rectangle of the pixels that moved. The
-/// notch is then reversed. Detector hints (UIA/Win32) only snap the result's edges; when
+/// input to mask animations. Probe one notch at a time until a direction moves, then
+/// measure the changed pixels and reverse that notch. Detector hints (UIA/Win32) only snap the result's edges; when
 /// they disagree with the probe, the probe wins. Any failure returns the original region —
 /// the probe may narrow a capture, never block one.
 /// </summary>
@@ -27,13 +26,26 @@ public static class ScrollProbe
         PaneInfo? hint,
         Func<SD.Rectangle, SD.Bitmap>? grab = null,
         Action<int>? wheel = null,
-        Action<int>? sleep = null)
+        Action<int>? sleep = null,
+        Action<int>? horizontalWheel = null, SD.Point? pointer = null)
     {
         grab ??= CaptureService.CaptureScreenRegion;
-        wheel ??= WheelAtRegionCenter(regionPx);
+        // A Chromium render widget can contain multiple independent panes.
+        // Prefer the pointer over the widget centre and query that same point
+        // for a hint. Never inject a real horizontal tick in a simulated run.
+        if (wheel is null)
+        {
+            if (GetCursorPos(out var cursor)) pointer ??= new SD.Point(cursor.X, cursor.Y);
+            if (pointer is SD.Point point && regionPx.Contains(point) &&
+                (hint is null || !hint.Value.RectPx.Contains(point) || hint.Value.Source == PaneSource.UiaUnverified))
+                hint = ScrollPaneDetector.FromPoint(point, TimeSpan.FromMilliseconds(500));
+            var target = ProbePoint(regionPx, pointer);
+            wheel = WheelAt(target, false);
+            horizontalWheel ??= WheelAt(target, true);
+        }
         sleep ??= Thread.Sleep;
         SD.Bitmap? before = null, control = null, after = null;
-        bool scrolled = false;
+        Action? restore = null;
         try
         {
             control = grab(regionPx);
@@ -41,22 +53,37 @@ public static class ScrollProbe
             before = grab(regionPx);
             var animation = ChangedLines(control, before);
 
-            wheel(-120);
-            scrolled = true;
-            sleep(260); // smooth-scroll settle; a second grab below absorbs stragglers
-            after = grab(regionPx);
-            sleep(160);
-            using (SD.Bitmap settled = grab(regionPx))
+            SD.Rectangle Probe(Action<int> send, int delta)
             {
+                send(delta);
+                restore = () => send(-delta); // best effort if the grab fails
+                sleep(260);
+                after?.Dispose();
+                after = grab(regionPx);
+                sleep(160);
+                using var settled = grab(regionPx);
                 if (!ImageStitcher.FramesIdentical(after, settled))
                 {
                     after.Dispose();
                     after = (SD.Bitmap)settled.Clone();
                 }
+                var raw = BoundingRect(ChangedLines(before, after), animation, regionPx);
+                // Reversing an ignored notch at the bottom would scroll a
+                // chat AWAY from the user's starting position.
+                if (raw.IsEmpty) restore = null;
+                return raw;
             }
 
-            var moved = ChangedLines(before, after);
-            SD.Rectangle raw = BoundingRect(moved, animation, regionPx);
+            SD.Rectangle ProbeAxis(Action<int> send, int forward)
+            {
+                var moving = Probe(send, forward);
+                return moving.IsEmpty ? Probe(send, -forward) : moving;
+            }
+
+            bool sideways = hint is { HorizontalOnly: true } && horizontalWheel is not null;
+            SD.Rectangle raw = sideways ? ProbeAxis(horizontalWheel!, 120) : ProbeAxis(wheel, -120);
+            if (raw.IsEmpty && horizontalWheel is not null && !sideways)
+                raw = ProbeAxis(horizontalWheel, 120);
             if (raw.IsEmpty)
             {
                 Log.Info("Scroll probe: nothing moved — keeping the selected region");
@@ -81,11 +108,11 @@ public static class ScrollProbe
         }
         finally
         {
-            if (scrolled)
+            if (restore is not null)
             {
                 try
                 {
-                    wheel(+120); // put the page back where the user left it
+                    restore(); // put the page back where the user left it
                     sleep(200);
                 }
                 catch (Exception) { /* restore is best-effort */ }
@@ -96,6 +123,10 @@ public static class ScrollProbe
         }
     }
 
+    internal static SD.Point ProbePoint(SD.Rectangle region, SD.Point? pointer) =>
+        pointer is SD.Point point && region.Contains(point) ? point :
+            new SD.Point(region.X + region.Width / 2, region.Y + region.Height / 2);
+
     /// <summary>
     /// Puts the cursor over the region for the single probe notch and then back. The capture
     /// loop no longer does this -- it waits for the pointer instead -- but the probe runs
@@ -104,12 +135,12 @@ public static class ScrollProbe
     /// than borrowing it for one tick. The restore is skipped if anything else moved the
     /// cursor in the meantime.
     /// </summary>
-    private static Action<int> WheelAtRegionCenter(SD.Rectangle region) => delta =>
+    private static Action<int> WheelAt(SD.Point point, bool horizontal) => delta =>
     {
-        int cx = region.X + region.Width / 2, cy = region.Y + region.Height / 2;
+        int cx = point.X, cy = point.Y;
         GetCursorPos(out var orig);
         SetCursorPos(cx, cy);
-        SendWheel(delta);
+        SendWheel(delta, horizontal);
         if (GetCursorPos(out var now) && now.X == cx && now.Y == cy)
             SetCursorPos(orig.X, orig.Y);
     };
@@ -260,12 +291,12 @@ public static class ScrollProbe
     [DllImport("user32.dll")]
     private static extern bool SetCursorPos(int x, int y);
 
-    private static void SendWheel(int delta)
+    private static void SendWheel(int delta, bool horizontal)
     {
         var input = new Input
         {
             type = 0,
-            mi = new MouseInput { mouseData = unchecked((uint)delta), dwFlags = 0x0800 /* WHEEL */ },
+            mi = new MouseInput { mouseData = unchecked((uint)delta), dwFlags = horizontal ? 0x1000u : 0x0800u },
         };
         SendInput(1, new[] { input }, Marshal.SizeOf<Input>());
     }

@@ -14,7 +14,7 @@ internal static class ViewportContent
         int w = frame.Width, h = frame.Height;
         if (w < 160 || h < 160) return false;
         var data = frame.LockBits(new SD.Rectangle(0, 0, w, h), ImageLockMode.ReadOnly,
-            PixelFormat.Format32bppArgb);
+            ImageStitcher.ReadFormat(frame));
         try
         {
             var lines = new List<(int Y, int Width)>();
@@ -68,10 +68,10 @@ internal static class ViewportContent
     {
         if (before.Size != after.Size) return false;
         var bounds = new SD.Rectangle(SD.Point.Empty, before.Size);
-        var a = before.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var a = before.LockBits(bounds, ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(before));
         try
         {
-            var b = after.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            var b = after.LockBits(bounds, ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(after));
             try
             {
                 int minX = bounds.Width, minY = bounds.Height, maxX = -1, maxY = -1;

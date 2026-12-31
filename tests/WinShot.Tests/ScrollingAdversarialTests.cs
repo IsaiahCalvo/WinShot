@@ -1,0 +1,442 @@
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using WinShot.Scrolling;
+using Xunit;
+using Xunit.Abstractions;
+using SD = System.Drawing;
+
+namespace WinShot.Tests;
+
+[Collection("Runtime speed")]
+public class ScrollingAdversarialTests(ITestOutputHelper output)
+{
+    [Theory]
+    [InlineData(1920, 1080, 64)]
+    [InlineData(1200, 900, 64)]
+    [InlineData(1920, 1080, 810)]
+    [InlineData(1200, 900, 675)]
+    public async Task ViewportThroughput(int width, int height, int step)
+    {
+        int count = step == 64 ? 18 : 10;
+        var region = new SD.Rectangle(0, 0, width, height);
+        using var page = new SD.Bitmap(width, height + count * step, PixelFormat.Format32bppRgb);
+        using (var g = SD.Graphics.FromImage(page))
+        {
+            g.Clear(SD.Color.WhiteSmoke);
+            var rng = new Random(451);
+            for (int y = 0; y < page.Height; y += 20)
+                for (int x = 160; x < width - 200; x += 90)
+                    g.FillRectangle(SD.Brushes.DarkSlateGray, x, y, rng.Next(10, 85), rng.Next(6, 16));
+        }
+
+        var processing = new List<double>();
+        var intervals = new List<double>();
+        var source = new List<double>();
+        using var prior = page.Clone(region, PixelFormat.Format32bppRgb);
+        using var current = page.Clone(region with { Y = step }, PixelFormat.Format32bppRgb);
+        var anchor = FrameSignature.Build(prior);
+        for (int i = 0; i < count; i++)
+        {
+            long tick = Stopwatch.GetTimestamp();
+            var signature = FrameSignature.Build(current);
+            var seam = ScrollConsensus.Measure(prior, current, false, 0, 0);
+            int offset = seam is { Offset: 0, Ambiguous: false }
+                ? ScrollMatcher.FindOffset(anchor, signature) : seam.Offset;
+            Assert.True(step == offset, $"Expected {step}, measured {offset}, consensus {seam}");
+            processing.Add(Stopwatch.GetElapsedTime(tick).TotalMilliseconds);
+        }
+        using var done = new CancellationTokenSource();
+        int index = 0;
+        long last = 0;
+        SD.Bitmap Grab(SD.Rectangle r)
+        {
+            long start = Stopwatch.GetTimestamp();
+            if (index > 2) intervals.Add(Stopwatch.GetElapsedTime(last, start).TotalMilliseconds);
+            last = start;
+            var frame = page.Clone(r with { Y = index * step }, PixelFormat.Format32bppRgb);
+            source.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            if (++index == count) done.Cancel();
+            return frame;
+        }
+        using var result = await ScrollingCaptureService.RunAsync(region, null,
+            () => false, _ => { }, _ => { }, done.Token, frameSource: Grab);
+        static double Median(List<double> samples) => samples.Order().ElementAt(samples.Count / 2);
+        output.WriteLine($"{width}x{height}, {step}px step, signature + match {Median(processing):F2} ms, " +
+            $"RGB clone {Median(source):F2} ms, paced interval {Median(intervals):F2} ms, " +
+            $"mean active rate {step * 1000 / intervals.Average():F0} px/s");
+        Assert.NotNull(result);
+        Assert.Equal(height + (count - 1) * step, result.Height);
+        using var expected = page.Clone(new SD.Rectangle(SD.Point.Empty, result.Size), PixelFormat.Format32bppArgb);
+        Assert.True(ImageStitcher.FramesIdentical(expected, result));
+    }
+
+    private const int Length = 480, Cross = 720;
+    private static SD.Rectangle View(bool horizontal) => horizontal
+        ? new(0, 0, Length, Cross) : new(0, 0, Cross, Length);
+
+    // Each document scan line contains independent ink at several positions.
+    // A full pixel comparison catches a missing line even if another is duplicated.
+    private static SD.Bitmap Page(bool horizontal, int travel)
+    {
+        var page = new SD.Bitmap(Cross, Length + travel);
+        using (var g = SD.Graphics.FromImage(page))
+        using (var brush = new SD.SolidBrush(SD.Color.Black))
+        {
+            g.Clear(SD.Color.Ivory);
+            var random = new Random(418);
+            for (int y = 0; y < page.Height; y++)
+            {
+                brush.Color = SD.Color.FromArgb(random.Next(200), random.Next(200), random.Next(200));
+                for (int x = 0; x < Cross; x += 120)
+                    g.FillRectangle(brush, x, y, random.Next(65, 120), 1);
+            }
+        }
+        if (!horizontal) return page;
+        // Keep the graphics clip in landscape coordinates when painting
+        // frozen columns onto the full reference page.
+        using (page)
+        {
+            page.RotateFlip(SD.RotateFlipType.Rotate90FlipNone);
+            return page.Clone(new SD.Rectangle(SD.Point.Empty, page.Size), PixelFormat.Format32bppArgb);
+        }
+    }
+
+    private static SD.Bitmap Crop(SD.Bitmap page, bool horizontal, int position)
+    {
+        var view = View(horizontal);
+        if (horizontal) view.X = position;
+        else view.Y = position;
+        return page.Clone(view, PixelFormat.Format32bppArgb);
+    }
+
+    private static async Task<SD.Bitmap> Manual(SD.Bitmap page, bool horizontal, int[] positions,
+        Action<SD.Bitmap, int>? paint = null, Action<ScrollHint>? hint = null,
+        ScrollDirection? axis = null, bool reverse = false, Action<int>? wait = null)
+    {
+        int index = 0;
+        using var done = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        SD.Bitmap Grab(SD.Rectangle _)
+        {
+            var frame = Crop(page, horizontal, positions[index]);
+            paint?.Invoke(frame, index);
+            if (++index == positions.Length) done.Cancel();
+            return frame;
+        }
+        long now = 0;
+        var controls = new ScrollingCaptureService.Controls
+        {
+            Clock = () => now, AdvanceTime = ms => { now += ms; wait?.Invoke(ms); }
+        };
+        var result = await ScrollingCaptureService.RunControlledAsync(View(horizontal), axis,
+            () => false, _ => { }, hint ?? (_ => { }), done.Token, controls,
+            frameSource: Grab, reverse: reverse);
+        Assert.NotNull(result);
+        Assert.Equal(positions.Length, index);
+        return result;
+    }
+
+    private static void EqualPixels(SD.Bitmap expected, SD.Bitmap actual)
+    {
+        Assert.Equal(expected.Size, actual.Size);
+        var bounds = new SD.Rectangle(SD.Point.Empty, expected.Size);
+        var a = expected.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var b = actual.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var first = new int[expected.Width];
+            var second = new int[expected.Width];
+            for (int y = 0; y < expected.Height; y++)
+            {
+                System.Runtime.InteropServices.Marshal.Copy(a.Scan0 + y * a.Stride, first, 0, first.Length);
+                System.Runtime.InteropServices.Marshal.Copy(b.Scan0 + y * b.Stride, second, 0, second.Length);
+                if (!first.AsSpan().SequenceEqual(second))
+                {
+                    int x = Enumerable.Range(0, expected.Width).First(x => first[x] != second[x]);
+                    Assert.Fail($"Pixel ({x},{y}) expected {first[x]:X8}, got {second[x]:X8}");
+                }
+            }
+        }
+        finally { expected.UnlockBits(a); actual.UnlockBits(b); }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task FirstMovementDetectsEitherSignAtSeventyFivePercentJumps(bool horizontal, bool reverse)
+    {
+        int[] positions = [0, 360, 696, 1056, 1416];
+        using var page = Page(horizontal, positions[^1]);
+        if (reverse) Array.Reverse(positions);
+        using var result = await Manual(page, horizontal, positions);
+        EqualPixels(page, result);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task MidStartCrossesBothEdgesAndRevisitsInterior(bool horizontal, bool reverse)
+    {
+        int[] positions = [400, 250, 80, 50, 210, 390, 550, 800, 900, 650, 330, 120, 0, 100];
+        if (reverse) positions = positions.Select(p => 900 - p).ToArray();
+        using var page = Page(horizontal, 900);
+        using var result = await Manual(page, horizontal, positions);
+        EqualPixels(page, result);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LostOverlapThenReturnToCanvas(bool horizontal)
+    {
+        using var page = Page(horizontal, 1320);
+        var hints = new List<ScrollHint>();
+        using var result = await Manual(page, horizontal, [0, 150, 1300, 290, 520, 860, 1100, 1320],
+            hint: hints.Add);
+        Assert.Contains(ScrollHint.SlowDown, hints);
+        EqualPixels(page, result);
+    }
+
+    [Fact]
+    public async Task ManualCadenceRelaxesAtRestAndResumesImmediately()
+    {
+        using var page = Page(false, 160);
+        var waits = new List<int>();
+        using var result = await Manual(page, false, [0, 64, 64, 64, 64, 64, 64, 64, 128, 160],
+            wait: waits.Add);
+        Assert.InRange(waits[1], 12, 16);
+        Assert.InRange(waits[^2], 30, 50);
+        Assert.InRange(waits[^1], 12, 16);
+        EqualPixels(page, result);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task AutoCalibratesWaitsForLazyLoadingAndStopsAtEnd(bool horizontal, bool reverse, bool preset)
+    {
+        const int travel = 1223;
+        using var page = Page(horizontal, travel);
+        int sign = (horizontal ? 1 : -1) * (reverse ? -1 : 1);
+        int position = 0, inputCount = 0, largest = 0, stalled = 0;
+        long now = 0;
+        var statuses = new List<string>();
+        var controls = new ScrollingCaptureService.Controls
+        {
+            Clock = () => now, AdvanceTime = ms => now += ms
+        };
+        using var done = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        void Wheel(int delta, bool sideways)
+        {
+            if (++inputCount > 50) { done.Cancel(); return; }
+            if (sideways != horizontal || Math.Sign(delta) != sign) return;
+            if (position >= 400 && stalled++ < 2) return;
+            int movement = Math.Abs(delta / 120) * 55;
+            largest = Math.Max(largest, movement);
+            position = Math.Min(position + movement, travel);
+        }
+        using var result = await ScrollingCaptureService.RunControlledAsync(View(horizontal),
+            preset ? (horizontal ? ScrollDirection.Horizontal : ScrollDirection.Vertical) : null,
+            () => true, statuses.Add, _ => { }, done.Token, controls, paneScoped: true,
+            frameSource: _ => Crop(page, horizontal, reverse ? travel - position : position),
+            cursorSource: () => new SD.Point(20, 20), scrollInput: Wheel, reverse: preset && reverse);
+        Assert.NotNull(result);
+        Assert.False(done.IsCancellationRequested);
+        Assert.Equal(travel, position);
+        Assert.InRange(largest, 220, Length - 24);
+        Assert.StartsWith("Reached", statuses[^1]);
+        EqualPixels(page, result);
+    }
+
+    [Fact]
+    public async Task GmailRoundedPaneWithWideMarginsAndFifteenBottomBounces()
+    {
+        using var page = Page(false, 800);
+        using (var g = SD.Graphics.FromImage(page))
+        {
+            g.FillRectangle(SD.Brushes.White, 0, 0, 252, page.Height);
+            g.FillRectangle(SD.Brushes.Beige, 468, 0, 252, page.Height);
+        }
+        void Paint(SD.Bitmap frame, int _)
+        {
+            using var g = SD.Graphics.FromImage(frame);
+            g.FillRectangle(SD.Brushes.LightSteelBlue, 0, frame.Height - 52, Cross, 52);
+            g.DrawString("[Reply]     [Forward]", SD.SystemFonts.DefaultFont, SD.Brushes.Black,
+                292, frame.Height - 34);
+            g.FillEllipse(SD.Brushes.SlateGray, -12, -12, 24, 24);
+            g.FillEllipse(SD.Brushes.SlateGray, Cross - 12, frame.Height - 12, 24, 24);
+        }
+        int[] positions = [0, 180, 390, 580, 800,
+            .. Enumerable.Range(0, 15).SelectMany(i => new[] { 793 - i, 800 })];
+        using var result = await Manual(page, false, positions, Paint);
+        Paint(page, 0);
+        EqualPixels(page, result);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChatWithStationarySidebarShadowAndBlinkingComposer(bool bottomUp)
+    {
+        using var page = Page(false, 900);
+        int[] positions = [0, 90, 220, 410, 590, 730, 900];
+        if (bottomUp) Array.Reverse(positions);
+        void Paint(SD.Bitmap frame, int i)
+        {
+            using var g = SD.Graphics.FromImage(frame);
+            g.FillRectangle(SD.Brushes.Gainsboro, 0, 0, 170, Length);
+            for (int y = 12; y < Length; y += 29)
+                g.FillRectangle(SD.Brushes.DimGray, 12, y, 118, 10);
+            g.FillRectangle(SD.Brushes.Navy, 170, 0, Cross - 170, 42);
+            g.FillRectangle(positions[i] > 0 ? SD.Brushes.Gray : SD.Brushes.DarkGray, 170, 42, Cross - 170, 3);
+            g.FillRectangle(SD.Brushes.LightBlue, 170, Length - 72, Cross - 170, 72);
+            g.FillRectangle(i % 2 == 0 ? SD.Brushes.Black : SD.Brushes.White, 280, Length - 58, 2, 21);
+        }
+        using var result = await Manual(page, false, positions, Paint);
+        Assert.Equal(page.Size, result.Size);
+        for (int y = 45; y < page.Height - 72; y++)
+            Assert.Equal(page.GetPixel(370, y), result.GetPixel(370, y));
+        Assert.Equal(SD.Color.Navy.ToArgb(), result.GetPixel(370, 10).ToArgb());
+        Assert.Equal(SD.Color.LightBlue.ToArgb(), result.GetPixel(370, result.Height - 20).ToArgb());
+        Assert.Equal(SD.Color.DimGray.ToArgb(), result.GetPixel(30, 15).ToArgb());
+        Assert.DoesNotContain(Enumerable.Range(Length, result.Height - Length),
+            y => result.GetPixel(30, y).ToArgb() == SD.Color.DimGray.ToArgb());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WideTableWithFrozenColumnsCrossesStartingPoint(bool left)
+    {
+        using var page = Page(true, 800);
+        int[] positions = [400, 250, 70, 0, 160, 320, 520, 690, 800];
+        if (!left) positions = positions.Select(p => 800 - p).ToArray();
+        void Paint(SD.Bitmap frame, int _)
+        {
+            using var g = SD.Graphics.FromImage(frame);
+            g.FillRectangle(SD.Brushes.MidnightBlue, 0, 0, 60, Cross);
+            g.FillRectangle(SD.Brushes.Coral, frame.Width - 40, 0, 40, Cross);
+            for (int y = 0; y < Cross; y += 40)
+                g.DrawLine(SD.Pens.Black, 0, y, frame.Width, y);
+        }
+        using var result = await Manual(page, true, positions, Paint, axis: ScrollDirection.Horizontal);
+        Paint(page, 0);
+        Assert.Equal(SD.Color.Coral.ToArgb(), page.GetPixel(page.Width - 1, 1).ToArgb());
+        EqualPixels(page, result);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ProbeAtBottomOrRightRestoresOnlySuccessfulTick(bool horizontal, bool horizontalHint)
+    {
+        var region = new SD.Rectangle(-180, 60, 900, 600);
+        var pane = new SD.Rectangle(-160, 80, 290, 540);
+        var pointer = new SD.Point(-45, 140);
+        Assert.Equal(pointer, ScrollProbe.ProbePoint(region, pointer));
+        Assert.False(pane.Contains(ScrollProbe.ProbePoint(region, null)));
+        int offset = 100;
+        using var page = Page(horizontal, 400);
+        SD.Bitmap Grab(SD.Rectangle r)
+        {
+            var frame = new SD.Bitmap(r.Width, r.Height);
+            using var g = SD.Graphics.FromImage(frame);
+            g.Clear(SD.Color.DimGray);
+            g.DrawImage(page, new SD.Rectangle(20, 20, pane.Width, pane.Height),
+                new SD.Rectangle(horizontal ? offset : 0, horizontal ? 0 : offset, pane.Width, pane.Height),
+                SD.GraphicsUnit.Pixel);
+            return frame;
+        }
+        void Wheel(int delta) => offset = Math.Clamp(offset + Math.Sign(delta) * 100, 0, 100);
+        int verticalTicks = 0;
+        var hint = new PaneInfo(pane, PaneSource.UiaUnverified) { HorizontalOnly = horizontalHint };
+        var actual = ScrollProbe.Refine(region, hint, Grab,
+            d => { verticalTicks++; if (!horizontal) Wheel(-d); }, _ => { },
+            d => { if (horizontal) Wheel(d); }, pointer);
+        if (horizontalHint) Assert.Equal(0, verticalTicks);
+        Assert.Equal(pane, actual);
+        Assert.Equal(100, offset);
+    }
+
+    [Fact]
+    public void CalibrationAccountsForSuddenAccelerationAndClipping()
+    {
+        var faster = ScrollCalibration.Update(26, 260, 4, 400, 50, 40);
+        Assert.True(faster.Notches * 65 <= faster.MaxSafeMovement);
+        var clipped = ScrollCalibration.Update(65, 10, 4, 400, 50, 40);
+        Assert.True(clipped.Notches * 65 <= clipped.MaxSafeMovement);
+    }
+
+    [Fact]
+    public async Task RedOnlyContentCannotLookIdleToSparseProbe()
+    {
+        using var page = Page(false, 600);
+        using (var g = SD.Graphics.FromImage(page))
+        using (var brush = new SD.SolidBrush(SD.Color.Red))
+        {
+            var rng = new Random(91);
+            for (int y = 0; y < page.Height; y++)
+            {
+                brush.Color = SD.Color.FromArgb(rng.Next(256), 0, 0);
+                g.FillRectangle(brush, 0, y, Cross, 1);
+            }
+        }
+        using var result = await Manual(page, false, [0, 80, 180, 360, 600]);
+        EqualPixels(page, result);
+    }
+
+    [Fact]
+    public async Task ContinuousFractionalMomentumKeepsTheOnlyOverlappingFrames()
+    {
+        // A ramp whose slope changes at random locations gives the energy
+        // profile a distinctive peak. Alternate phases so every second frame
+        // is nearly half a pixel between two scan lines.
+        const int jump = 320;
+        int[] positions = [0, jump, 2 * jump, 3 * jump, 4 * jump];
+        var rng = new Random(52);
+        int[] levels = new int[positions[^1] + Length + 1];
+        int value = 100, direction = 1;
+        for (int i = 0; i < levels.Length; i++)
+        {
+            if (value >= 205) direction = -1;
+            if (value <= 50) direction = 1;
+            levels[i] = value += direction * rng.Next(2, 19);
+        }
+        void Paint(SD.Bitmap frame, int index)
+        {
+            using var g = SD.Graphics.FromImage(frame);
+            using var brush = new SD.SolidBrush(SD.Color.Black);
+            for (int y = 0; y < Length; y++)
+            {
+                int at = positions[index] + y;
+                int v = index % 2 == 0 ? levels[at] :
+                    (int)Math.Round(levels[at] * 0.55 + levels[at + 1] * 0.45);
+                brush.Color = SD.Color.FromArgb(v, v, v);
+                // Balance light and dark content so the mean stays stable
+                // while the gradient profile carries the fractional motion.
+                g.FillRectangle(brush, 0, y, Cross / 2, 1);
+                brush.Color = SD.Color.FromArgb(255 - v, 255 - v, 255 - v);
+                g.FillRectangle(brush, Cross / 2, y, Cross / 2, 1);
+            }
+        }
+        using var page = Page(false, positions[^1]);
+        using var first = Crop(page, false, 0);
+        using var second = Crop(page, false, jump);
+        Paint(first, 0);
+        Paint(second, 1);
+        Assert.Equal(jump, ScrollMatcher.FindOffset(FrameSignature.Build(first), FrameSignature.Build(second)));
+        Assert.True(ScrollMatcher.LastPeakFraction > 0.25f, $"Fraction {ScrollMatcher.LastPeakFraction}");
+        using var result = await Manual(page, false, positions, Paint, axis: ScrollDirection.Vertical);
+        Assert.Equal(page.Height, result.Height);
+        for (int y = 0; y < result.Height; y++)
+            Assert.InRange(Math.Abs(result.GetPixel(100, y).R - levels[y]), 0, 9);
+    }
+}

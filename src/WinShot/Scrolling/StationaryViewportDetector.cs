@@ -43,13 +43,13 @@ internal static class StationaryViewportDetector
         Array.Fill(priorLuma, -1);
 
         var prevData = previous.LockBits(new SD.Rectangle(0, 0, width, height),
-            ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(previous));
         BitmapData? currData = null;
         Evidence[]? rented = null;
         try
         {
             currData = current.LockBits(new SD.Rectangle(0, 0, width, height),
-                ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(current));
             rented = ArrayPool<Evidence>.Shared.Rent(tileColumns * tileRows);
             var tiles = rented.AsSpan(0, tileColumns * tileRows);
             tiles.Clear();

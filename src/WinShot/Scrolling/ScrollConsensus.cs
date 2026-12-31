@@ -39,10 +39,10 @@ internal static class ScrollConsensus
 
         int lanes = Math.Clamp(cross / 64, 3, 24);
         var bounds = new SD.Rectangle(SD.Point.Empty, before.Size);
-        var a = before.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var a = before.LockBits(bounds, ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(before));
         try
         {
-            var b = after.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            var b = after.LockBits(bounds, ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(after));
             try
             {
                 if (workspace is null || workspace.First.Length < length)

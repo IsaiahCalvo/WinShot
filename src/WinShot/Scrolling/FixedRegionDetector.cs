@@ -36,10 +36,10 @@ internal static class FixedRegionDetector
             return default;
 
         var bounds = new SD.Rectangle(0, 0, current.Width, current.Height);
-        var prev = previous.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        var prev = previous.LockBits(bounds, ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(previous));
         try
         {
-            var curr = current.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            var curr = current.LockBits(bounds, ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(current));
             try
             {
                 int leading = FindEdgeBand(prev, curr, axisLength, crossLength, horizontal, scrollOffset, false);
