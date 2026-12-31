@@ -16,6 +16,7 @@ final class SelectorSession<Value> {
     private var timeout: Task<Void, Never>?
     private var activationCheck: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
+    private var activationObserver: NSObjectProtocol?
     private var wasActive = false
     private var previousApp: NSRunningApplication?
     private let cancelled: Value
@@ -53,7 +54,7 @@ final class SelectorSession<Value> {
                 panels = windows
                 guard !panels.isEmpty else { finish(cancelled); return }
                 wasActive = wasActive || NSApp.isActive
-                if !wasActive && !keepOnFocusLoss {
+                if !wasActive && !keepOnFocusLoss && activationObserver == nil {
                     activationCheck = Task { [weak self] in
                         do { try await Task.sleep(for: .seconds(1)) } catch { return }
                         if NSApp.isActive { self?.wasActive = true }
@@ -114,6 +115,19 @@ final class SelectorSession<Value> {
         observers.append(observer)
     }
 
+    /// A protected prompt can keep keyboard focus. Keep the adjacent capture
+    /// action available, but still dismiss when the user switches applications.
+    func allowInactiveSelection() {
+        guard activationObserver == nil else { return }
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+            MainActor.assumeIsolated { self?.cancel() }
+        }
+    }
+
     func cancel() { finish(cancelled) }
 
     func finish(_ value: Value) {
@@ -128,6 +142,8 @@ final class SelectorSession<Value> {
         monitors.removeAll()
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
+        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        activationObserver = nil
         panels.forEach { $0.dismissSurface() }
         panels.removeAll()
         let appToRestore = previousApp

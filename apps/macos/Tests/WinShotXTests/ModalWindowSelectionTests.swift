@@ -43,7 +43,7 @@ final class ModalWindowSelectionTests: XCTestCase {
             row(7, layer: .floatingWindow, frame: CGRect(x: 30, y: 40, width: 200, height: 23)),
             row(8, layer: .desktopWindow),
             row(9, layer: .screenSaverWindow, frame: display),
-            row(10, layer: .cursorWindow),
+            row(10, layer: .cursorWindow, owner: "WindowServer"),
             row(11, layer: .modalPanelWindow, pid: ProcessInfo.processInfo.processIdentifier),
             row(12, layer: .statusWindow, owner: "Control Center", frame: strip),
             row(13, layer: .statusWindow, owner: "Control Center", frame: strip.offsetBy(dx: 0, dy: 35)),
@@ -144,6 +144,66 @@ final class ModalWindowSelectionTests: XCTestCase {
         }
     }
 
+    func testObservedKeychainPromptOnSecondDisplayAndMaximumLayerBeatFullscreenT3() throws {
+        let secondary = CGRect(x: 1920, y: 0, width: 1920, height: 1080)
+        let frame = CGRect(x: 2663, y: 247, width: 434, height: 186)
+        let app = row(2, layer: .normalWindow, owner: "T3 Code", frame: secondary)
+        let maximum = Int(CGWindowLevelForKey(.maximumWindow))
+        for layer in [1000, 1001, 2000, maximum - 1, maximum] {
+            for sharing in [0, 1] {
+                var prompt = row(355, layer: .screenSaverWindow, owner: "SecurityAgent", frame: frame, title: "")
+                prompt[kCGWindowLayer as String] = layer
+                prompt[kCGWindowIsOnscreen as String] = true
+                prompt[kCGWindowSharingState as String] = sharing
+                let targets = ScreenCapture.windowTargets([prompt, app], displayBounds: [display, secondary])
+                XCTAssertEqual(targets.map(\.id), [355, 2])
+                XCTAssertEqual(targets.first { $0.frame.contains(CGPoint(x: 2880, y: 340)) }?.frame, frame)
+                let panel = OverlayPanel.make(covering: secondary, windows: targets)
+                defer { panel.close() }
+                XCTAssertEqual(panel.level.rawValue, min(layer + 1, maximum))
+                XCTAssertFalse(panel.hidesOnDeactivate)
+            }
+        }
+    }
+
+    func testShieldsUseVisibleCoverageAndExcludeRaisedDesktopChrome() {
+        let screen = CGRect(x: -1000, y: 100, width: 1000, height: 800)
+        let shield = CGRect(x: -1020, y: 140, width: 1040, height: 720)
+        let rows = [
+            row(1, layer: .floatingWindow, frame: shield),
+            row(2, layer: .screenSaverWindow, frame: shield),
+            row(3, layer: .maximumWindow, frame: screen),
+            row(4, layer: .maximumWindow, owner: "Dock"),
+            row(5, layer: .screenSaverWindow, owner: "Wallpaper"),
+            row(6, layer: .screenSaverWindow, owner: "ScreenSaverEngine"),
+            row(7, layer: .maximumWindow, pid: ProcessInfo.processInfo.processIdentifier),
+            row(8, layer: .maximumWindow, frame: shield.insetBy(dx: 0, dy: 1)),
+            row(9, layer: .normalWindow, owner: "T3 Code", frame: screen)
+        ]
+        XCTAssertEqual(ScreenCapture.windowTargets(rows, displayBounds: [screen, display]).map(\.id), [8, 9])
+    }
+
+    func testSpaceInRegionModeUsesTheFrontmostHighWindow() throws {
+        let policy = WinShotMotion.policy
+        WinShotMotion.policy = { false }
+        defer { WinShotMotion.policy = policy }
+        let targets = ScreenCapture.windowTargets([row(1, layer: .maximumWindow), row(2, layer: .normalWindow,
+            owner: "T3 Code", frame: normal)], displayBounds: [display])
+        var result: Selection?
+        let view = try selector(.region, targets: targets) { result = $0 }
+        defer { view.releaseFrame() }
+        let point = CGPoint(x: modal.midX, y: modal.midY)
+        try sendMouse(.mouseMoved, to: view, at: point)
+        view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+            isARepeat: false, keyCode: 49)))
+        XCTAssertTrue(view.picksWindow)
+        XCTAssertEqual(view.hoverPresentation, modal)
+        try sendMouse(.leftMouseDown, to: view, at: point)
+        guard case .window(let id)? = result else { return XCTFail("Expected a window") }
+        XCTAssertEqual(id, 1)
+    }
+
     func testShieldTilesAndRaisedStripsDoNotHideSmallPrompts() {
         let halves = display.divided(atDistance: display.height / 2, from: .minYEdge)
         var rows = [row(1, layer: .screenSaverWindow, owner: "Vorssaint", frame: halves.slice),
@@ -227,7 +287,7 @@ final class ModalWindowSelectionTests: XCTestCase {
         let id = CGMainDisplayID()
         let bounds = CGDisplayBounds(id)
         let local = CGRect(x: 60, y: 40, width: 120, height: 80)
-        let target = CaptureWindow(id: 456, frame: local.offsetBy(dx: bounds.minX, dy: bounds.minY))
+        let frame = local.offsetBy(dx: bounds.minX, dy: bounds.minY)
         let context = try XCTUnwrap(Images.context(Int(bounds.width * 2), Int(bounds.height * 2)))
         context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: bounds.width * 2, height: bounds.height * 2))
@@ -235,15 +295,19 @@ final class ModalWindowSelectionTests: XCTestCase {
         context.fill(CGRect(x: local.minX * 2, y: (bounds.height - local.maxY) * 2,
                             width: local.width * 2, height: local.height * 2))
         let display = FrozenDisplay(screen: screen, id: id, image: try XCTUnwrap(context.makeImage()))
-        let result = try await ScreenCapture.window(target, shareable: nil, displays: [display]) { _ in
-            XCTFail("A window missing from ScreenCaptureKit has no independent filter")
-            throw CancellationError()
-        }
-        XCTAssertEqual(result.scale, 2)
-        XCTAssertEqual([result.image.width, result.image.height], [240, 160])
-        for (x, y) in [(0, 0), (239, 0), (0, 159), (239, 159)] {
-            let color = try XCTUnwrap(ScreenColor.sample(result.image, x: x, y: y))
-            XCTAssertEqual([color.red, color.green, color.blue], [0, 255, 0])
+        for target in [CaptureWindow(id: 456, frame: frame),
+                       CaptureWindow(id: 457, frame: frame, appName: "SecurityAgent", layer: 1000)] {
+            let result = try await ScreenCapture.window(target, shareable: nil, displays: [display],
+                                                        trimCorners: !target.prefersWholeWindow) { _ in
+                XCTFail("A window missing from ScreenCaptureKit has no independent filter")
+                throw CancellationError()
+            }
+            XCTAssertEqual(result.scale, 2)
+            XCTAssertEqual([result.image.width, result.image.height], [240, 160])
+            for (x, y) in [(0, 0), (239, 0), (0, 159), (239, 159)] {
+                let color = try XCTUnwrap(ScreenColor.sample(result.image, x: x, y: y))
+                XCTAssertEqual([color.red, color.green, color.blue], [0, 255, 0])
+            }
         }
     }
 
@@ -383,7 +447,9 @@ final class ModalWindowSelectionLiveTests: Round18LiveCase {
 
     @MainActor
     func testAllThreeCommandsDeliverOnlyTheRaisedForeignPrompt() async throws {
-        try await assertModalCapture(level: .init(rawValue: 1001), commands: [.window, .region, .allInOne])
+        for level in [1000, 1001, 2000, Int(CGWindowLevelForKey(.maximumWindow))] {
+            try await assertModalCapture(level: .init(rawValue: level), commands: [.window, .region, .allInOne])
+        }
     }
 
     @MainActor
@@ -394,9 +460,15 @@ final class ModalWindowSelectionLiveTests: Round18LiveCase {
         defer { WinShotMotion.policy = policy }
         let screen = try XCTUnwrap(NSScreen.main)
         let modal = CGRect(x: screen.frame.midX - 210, y: screen.frame.midY - 80, width: 420, height: 160)
-        let parent = modal.insetBy(dx: -250, dy: -180)
+        let parent = screen.frame
         let below = try await foreignWindows([(parent, .red)], level: .normal)
         let above = try await foreignWindows([(modal, .green)], level: level)
+        // Lower panels still allow snapping to individual accessible controls.
+        // On high prompts a click over text must select the entire window.
+        if level >= .screenSaver {
+            try above.text(0, "Window Test")
+            try await Task.sleep(for: .milliseconds(100))
+        }
         let content = try await ScreenCapture.shareable()
         let ids = Set(below.ids + above.ids)
         let targets = ScreenCapture.windowTargets(content).filter { ids.contains($0.id) }
@@ -419,7 +491,13 @@ final class ModalWindowSelectionLiveTests: Round18LiveCase {
             let image = try XCTUnwrap(Images.clipboard(from: board))
             XCTAssertEqual(image.width, Int(modal.width * screen.backingScaleFactor))
             XCTAssertEqual(image.height, Int(modal.height * screen.backingScaleFactor))
-            XCTAssertTrue(matches(image, image.width / 2, image.height / 2, 0, 255, 0))
+            XCTAssertTrue(matches(image, image.width / 2, image.height / 4, 0, 255, 0))
+            if level >= .screenSaver {
+                let text = try TextRecognition.words(image).flatMap { $0 }.map(\.text).joined(separator: " ")
+                XCTAssertEqual(text, "Window Test")
+                print("Captured", command, level.rawValue, image.width, image.height, text)
+            }
+            XCTAssertTrue(selectors().isEmpty)
         }
     }
 
@@ -508,6 +586,48 @@ final class ModalWindowSelectionLiveTests: Round18LiveCase {
     }
 
     @MainActor
+    func testPromptAboveSelectorOffersAnActionOutsideItsLiveControls() async throws {
+        try liveSetUp()
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let rect = CGRect(x: screen.frame.midX - 217, y: screen.frame.minY + 10, width: 434, height: 186)
+        let prompt = fixture(rect, color: .green, level: .init(rawValue: 2000))
+        let target = CaptureWindow(id: CGWindowID(prompt.windowNumber), frame: local(rect, on: screen),
+                                   appName: "SecurityAgent", layer: 2000)
+        let image = try XCTUnwrap(Images.context(Int(screen.frame.width), Int(screen.frame.height))?.makeImage())
+        let display = FrozenDisplay(screen: screen, id: CGMainDisplayID(), image: image)
+        for command in [Command.window, .region] {
+            // Simulate the ordering WindowServer enforces for SecurityAgent even at maximum level.
+            let panel = OverlayPanel.make(covering: screen.frame)
+            defer { panel.dismissSurface() }
+            var result: Selection?
+            let view = SelectorView(frame: CGRect(origin: .zero, size: screen.frame.size), display: display,
+                                    color: false, measure: false, windows: [target], windowOnly: command == .window,
+                                    preferences: .standard, command: command) { result = $0 }
+            panel.contentView = view
+            panel.orderFrontRegardless()
+            try await wait("live prompt above selector") {
+                NSWindow.windowNumber(at: CGPoint(x: rect.midX, y: rect.midY),
+                                      belowWindowWithWindowNumber: 0) == prompt.windowNumber
+            }
+            XCTAssertTrue(view.installPromptActions())
+            let action = try XCTUnwrap(button("Capture this window")?.1)
+            let frame = panel.convertToScreen(action.convert(action.bounds, to: nil))
+            XCTAssertFalse(frame.intersects(rect))
+            XCTAssertTrue(screen.frame.contains(frame))
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            try await wait("WindowServer to route the capture button to this panel", seconds: 2) {
+                NSWindow.windowNumber(at: center, belowWindowWithWindowNumber: 0) == panel.windowNumber
+            }
+            try mouse(.mouseMoved, view, view.convert(panel.convertPoint(fromScreen: center), from: nil))
+            XCTAssertEqual(view.hoverTarget, target.frame)
+            XCTAssertFalse(view.aimAidsVisible)
+            action.performClick(nil)
+            guard case .window(let selected)? = result else { return XCTFail("Expected the protected prompt") }
+            XCTAssertEqual(selected, target.id)
+        }
+    }
+
+    @MainActor
     func testIndependentCaptureFailureUsesTheFrozenPixelsOfALiveModal() async throws {
         try liveSetUp()
         let screen = try XCTUnwrap(NSScreen.main)
@@ -537,7 +657,10 @@ final class ModalWindowSelectionLiveTests: Round18LiveCase {
         let transparent = try XCTUnwrap(context.makeImage())
         context.setFillColor(gray: 0, alpha: 1)
         context.fill(boundsInPixels)
-        for blank in [transparent, try XCTUnwrap(context.makeImage())] {
+        let wrongSize = try XCTUnwrap(Images.context(result.image.width + 1, result.image.height))
+        wrongSize.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        wrongSize.fill(boundsInPixels)
+        for blank in [transparent, try XCTUnwrap(context.makeImage()), try XCTUnwrap(wrongSize.makeImage())] {
             let fallback = try await ScreenCapture.window(target, shareable: shareable, displays: displays) { _ in blank }
             XCTAssertEqual([fallback.image.width, fallback.image.height], [result.image.width, result.image.height])
             XCTAssertEqual(ScreenColor.sample(fallback.image, x: fallback.image.width / 2, y: fallback.image.height / 2),

@@ -475,23 +475,28 @@ enum ScreenCapture {
         }
     }
 
-    private static let desktopShellOwners: Set<String> = [
-        "Dock", "Wallpaper", "WallpaperAgent", "WallpaperImageExtension", "WindowManager",
-        "SystemUIServer", "Spotlight", "ScreenSaverEngine"
+    private static let excludedOwners: Set<String> = [
+        "Window Server", "WindowServer", "ScreenSaverEngine", "Wallpaper", "WallpaperAgent", "WallpaperImageExtension"
     ]
+    private static let desktopShellOwners: Set<String> = ["WindowManager", "SystemUIServer", "Spotlight"]
 
     private static func isCapturableWindow(frame: CGRect, layer: Int, alpha: Double, ownerName: String,
                                            title: String, displayBounds: [CGRect]) -> Bool {
         let normal = Int(CGWindowLevelForKey(.normalWindow))
         guard layer >= normal,
-              layer < Int(CGWindowLevelForKey(.cursorWindow)),
+              layer <= Int(CGWindowLevelForKey(.maximumWindow)),
               layer != Int(CGWindowLevelForKey(.mainMenuWindow)),
               alpha > 0.01, !frame.isInfinite, frame.width >= 24, frame.height >= 24,
-              ownerName != "Window Server", ownerName != "WindowServer" else { return false }
+              !excludedOwners.contains(ownerName),
+              // Dock can also own a real modal panel, distinct from its desktop chrome.
+              ownerName != "Dock" || layer == Int(CGWindowLevelForKey(.modalPanelWindow)) else { return false }
         // A raised surface that covers a display is typically an invisible backdrop or
         // dimmer. Its WindowServer alpha can be 1 even when every pixel is transparent.
-        let coversDisplay = displayBounds.contains { frame.insetBy(dx: -4, dy: -4).contains($0) }
-        if coversDisplay && (layer > normal || CaptureWindow.promptOwners.contains(ownerName)) { return false }
+        if layer > normal || CaptureWindow.promptOwners.contains(ownerName) {
+            // Use the visible area on each display. A shield can leave the menu bar
+            // and Dock uncovered or extend onto another display.
+            if displayBounds.contains(where: { area(frame.intersection($0)) >= 0.9 * area($0) }) { return false }
+        }
         // Vorssaint splits its transparent shield across the two halves of the screen.
         // Both halves report alpha 1 and would otherwise win every hit test.
         if layer == Int(CGShieldingWindowLevel()), ownerName == "Vorssaint",
@@ -506,8 +511,11 @@ enum ScreenCapture {
            displayBounds.contains(where: {
                frame.height >= $0.height * 0.8 && abs(frame.maxX - $0.maxX) <= 4 && frame.intersects($0)
            }) { return false }
-        if layer == normal && (desktopShellOwners.contains(ownerName) && (title.isEmpty || coversDisplay)
-                              || ownerName == "Finder" && title.isEmpty && coversDisplay) { return false }
+        if layer == normal {
+            let coversDisplay = displayBounds.contains { frame.insetBy(dx: -4, dy: -4).contains($0) }
+            if desktopShellOwners.contains(ownerName) && (title.isEmpty || coversDisplay)
+                || ownerName == "Finder" && title.isEmpty && coversDisplay { return false }
+        }
         // Status strips can also sit above the status level.
         if layer > normal, frame.height <= 40,
            displayBounds.contains(where: {
@@ -567,13 +575,18 @@ enum ScreenCapture {
                        trimCorners: Bool = true,
                        independent: (SCContentFilter) async throws -> CGImage) async throws -> (image: CGImage, scale: CGFloat) {
         var independentError: Error?
-        if let shareable {
+        // WindowServer and ScreenCaptureKit are sampled at different times.
+        // Reject stale geometry before asking for an image of a moved or resized window.
+        if let shareable, shareable.windowID == target.id, shareable.frame == target.frame {
             let filter = SCContentFilter(desktopIndependentWindow: shareable)
             do {
                 let image = try await independent(filter)
                 try Task.checkCancellation()
-                if !blankWindow(image, prompt: target.prefersWholeWindow) {
-                    return (image, CGFloat(filter.pointPixelScale))
+                let scale = CGFloat(filter.pointPixelScale)
+                if image.width == Int((target.frame.width * scale).rounded()),
+                   image.height == Int((target.frame.height * scale).rounded()),
+                   !blankWindow(image, prompt: target.prefersWholeWindow) {
+                    return (image, scale)
                 }
             } catch is CancellationError {
                 throw CancellationError()

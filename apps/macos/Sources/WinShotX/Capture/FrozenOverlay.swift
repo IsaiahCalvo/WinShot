@@ -72,9 +72,10 @@ final class OverlayPanel: NSPanel {
     static func make(covering frame: CGRect, windows: [CaptureWindow] = []) -> OverlayPanel {
         let panel = OverlayPanel(contentRect: frame, styleMask: .borderless,
                                  backing: .buffered, defer: false, screen: nil)
-        let ceiling = Int(CGWindowLevelForKey(.cursorWindow)) - 1
+        let ceiling = Int(CGWindowLevelForKey(.maximumWindow))
         let highest = windows.lazy.map(\.layer).max() ?? 0
-        panel.level = NSWindow.Level(rawValue: max(NSWindow.Level.screenSaver.rawValue, min(ceiling, highest + 1)))
+        panel.level = NSWindow.Level(rawValue: max(NSWindow.Level.screenSaver.rawValue, min(ceiling - 1, highest) + 1))
+        panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = false
         panel.setFrame(frame, display: false)
         panel.hasShadow = false
@@ -160,7 +161,10 @@ final class FrozenOverlay {
                 CATransaction.flush()
                 (target?.contentView as? SelectorView)?.updateCursor(force: true)
             }
-            panels.compactMap { $0.contentView as? SelectorView }.forEach { $0.startChrome() }
+            for view in views.allObjects {
+                if view.installPromptActions() { session.allowInactiveSelection() }
+                view.startChrome()
+            }
             return panels
         }
     }
@@ -217,6 +221,8 @@ class SelectorView: NSView, FrameReleasing {
     let windows: [CaptureWindow]
     let windowOnly: Bool
     private var hovered: CaptureWindow?
+    private var promptBars: [(target: CaptureWindow, bar: NSView)] = []
+    private var promptTracking: Task<Void, Never>?
     private var pressedWithSelection = false
     private var hoveredElement: CGRect?
     private var windowMode: Bool
@@ -392,6 +398,8 @@ class SelectorView: NSView, FrameReleasing {
         [hoverGlide, hoverFade, selectionGlide, edgeMotion, handlesMotion, instructionFade, dockMotion,
          flashFade, confirmMotion, ratioMotion].forEach { $0.cancel() }
         messageTask?.cancel()
+        promptTracking?.cancel()
+        promptTracking = nil
         image = nil
         backdrop?.setImage(nil)
         chrome.layer?.contents = nil
@@ -404,12 +412,80 @@ class SelectorView: NSView, FrameReleasing {
         updateConfirmButton(animated: false)
     }
 
+    // SecurityAgent can stay ahead of even a maximum-level panel. Its controls
+    // remain live. Offer a separate WinShot action outside the protected surface.
+    func installPromptActions() -> Bool {
+        guard [.window, .windowBackground, .region, .allInOne].contains(command),
+              let window, windows.contains(where: \.prefersWholeWindow),
+              let rows = CGWindowListCopyWindowInfo(.optionOnScreenAboveWindow, CGWindowID(window.windowNumber))
+                as? [[String: Any]] else { return false }
+        let above = Set(rows.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
+        let prompts = windows.filter { above.contains($0.id) && $0.prefersWholeWindow && !viewFrame(of: $0.frame).isEmpty }
+        for target in prompts {
+            let rect = viewFrame(of: target.frame)
+            let x = clamp(rect.midX - 116, upper: bounds.maxX - 240, lower: 8)
+            let y = clamp(rect.midY - 21, upper: bounds.maxY - 50, lower: 8)
+            let placements = [CGPoint(x: x, y: rect.maxY + 10), CGPoint(x: x, y: rect.minY - 52),
+                              CGPoint(x: rect.minX - 242, y: y), CGPoint(x: rect.maxX + 10, y: y)]
+            guard let frame = placements.map({ CGRect(origin: $0, size: CGSize(width: 232, height: 42)) }).first(where: { frame in
+                bounds.contains(frame) && !prompts.contains { viewFrame(of: $0.frame).intersects(frame) }
+                    && !promptBars.contains { $0.bar.frame.intersects(frame) }
+            }) else { continue }
+            let bar = ShippedChrome.surface(Self.cardColor, radius: 10, border: Self.frameColor)
+            bar.frame = frame
+            let capture = selectorButton("Capture this window", width: 148, primary: true) { [weak self] in
+                self?.confirmed?(NSEvent.modifierFlags.contains(.shift), false)
+                self?.finish(.window(target.id))
+            }
+            let cancel = selectorButton("Cancel", width: 66) { [weak self] in self?.finish(.cancelled) }
+            capture.frame.origin = CGPoint(x: 6, y: 6)
+            cancel.frame.origin = CGPoint(x: 160, y: 6)
+            bar.addSubview(capture)
+            bar.addSubview(cancel)
+            addSubview(bar)
+            promptBars.append((target, bar))
+        }
+        guard !promptBars.isEmpty else { return false }
+        // AppKit sends no mouseMoved to a panel behind a protected window.
+        // Read only the pointer position, never events from the dialog.
+        promptTracking = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.trackPrompt()
+                do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
+            }
+        }
+        return true
+    }
+
+    private var hoveringProtectedPrompt: Bool {
+        promptBars.contains { $0.target.id == hovered?.id }
+    }
+
+    private func trackPrompt() {
+        guard let window, anchor == nil, selection == nil else { return }
+        let point = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        let inPrompt = promptBars.contains {
+            viewFrame(of: $0.target.frame).contains(point) || $0.bar.frame.contains(point)
+        }
+        if inPrompt && (point != cursor || hovered == nil) {
+            let wasHovering = hoveringProtectedPrompt
+            cursor = point
+            pinned = nil
+            updateHover()
+            if !wasHovering { chrome.needsDisplay = true }
+        } else if !inPrompt, hoveringProtectedPrompt {
+            if bounds.contains(point) { updatePointer() }
+            else { clearHoverImmediately(); chrome.needsDisplay = true }
+        }
+    }
+
     static let windowHint = "Click a target to capture it. Hold D for the full display, Space switches to drag, Esc cancels."
     static let areaHint = "Drag to capture. Shift+Click combines regions. Space picks a window, Option toggles the magnifier, C copies the color, Esc cancels."
     static let pendingHint = "Arrows nudge, [ and ] resize, A lines it up with what's on screen, Return captures."
 
     /// The sentence for what the selector is doing right now.
     var hintText: String {
+        if !promptBars.isEmpty { return "Use Capture this window. The dialog’s controls are live." }
         if picksWindow { return Self.windowHint }
         if selection != nil, anchor == nil { return Self.pendingHint }
         return Self.areaHint
@@ -418,7 +494,7 @@ class SelectorView: NSView, FrameReleasing {
     /// Whether the hint should be up: the first sessions' instruction, or a framed selection.
     private var wantsHint: Bool {
         guard !color, !measure, !allInOne, anchor == nil, picks?.items.isEmpty != false else { return false }
-        if selection != nil { return true }
+        if selection != nil || !promptBars.isEmpty { return true }
         return (preferences.hintSessions ?? 0) < 5 && !instructionsDismissed
     }
 
@@ -848,6 +924,7 @@ class SelectorView: NSView, FrameReleasing {
         guard !color, let cursor else { return baseCursor }
         if anchor == nil {
             if sizeFields.contains(where: { $0.bounds.contains($0.convert(cursor, from: self)) }) { return .iBeam }
+            if promptBars.contains(where: { $0.bar.frame.contains(cursor) }) { return .arrow }
             if dockSurfaces.contains(where: { $0.frame.contains(cursor) }) { return .arrow }
             if [actionBar, combinedBar].contains(where: { $0?.isHidden == false && $0?.frame.contains(cursor) == true }) {
                 return .arrow
@@ -972,7 +1049,7 @@ class SelectorView: NSView, FrameReleasing {
         }
         let point = desktopPoint(cursor)
         // All-in-One keeps its plain region marquee except over system prompts.
-        let front = windows.first { $0.frame.contains(point) }
+        let front = promptBars.first { $0.bar.frame.contains(cursor) }?.target ?? windows.first { $0.frame.contains(point) }
         let wholePrompt = (allInOne ? mode : command) == .region && front?.prefersWholeWindow == true
         let hoversWindows = !(allInOne && mode == .region) || wholePrompt
         hovered = hoversWindows ? front : nil
@@ -1841,8 +1918,11 @@ class SelectorView: NSView, FrameReleasing {
             let isHover = self.selection == nil
             let scale = max(1, context.convertToDeviceSpace(CGRect(x: 0, y: 0, width: 1, height: 1)).width)
             let strokeWidth = Self.selectionBorderWidth / scale
-            let path = outlinePath(selection, radius: radius, inset: strokeWidth / 2)
-            path.lineWidth = strokeWidth
+            // A protected dialog hides an inside stroke. Draw its outline outside.
+            let outside = isHover && hoveringProtectedPrompt
+            let path = outlinePath(outside ? selection.insetBy(dx: -3, dy: -3) : selection,
+                                   radius: radius, inset: outside ? 0 : strokeWidth / 2)
+            path.lineWidth = outside ? 3 : strokeWidth
             if isHover, isWindowHover {
                 if !hoverIsDisplay {
                     ShippedChrome.accent.withAlphaComponent(highlight * Self.windowWashAlpha).setFill()
@@ -1981,7 +2061,8 @@ class SelectorView: NSView, FrameReleasing {
     /// is framed and waiting to be adjusted or actively being moved/resized/edge-pressed
     /// (only idle with no selection, or an initial marquee drag in flight).
     var aimAidsVisible: Bool {
-        !picksWindow && (selection == nil || (anchor != nil && resize == nil && moving == nil && pressedEdge == nil))
+        !picksWindow && !hoveringProtectedPrompt &&
+            (selection == nil || (anchor != nil && resize == nil && moving == nil && pressedEdge == nil))
     }
 
     /// The compact colour pill: swatch and hex on the window background (`ScreenColorPreview`).

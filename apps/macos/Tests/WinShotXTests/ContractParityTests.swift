@@ -2455,6 +2455,8 @@ extension ContractParityTests {
             do { try Images.copyPNG(Images.png(source), to: clipboard) }
             catch { XCTFail("Copy failed: \(error)") }
         }, save: {}, edit: {}, pin: {}, text: {})
+        // Match the sRGB fixture. AppKit otherwise caches the preview in the monitor's ICC profile.
+        access.panel?.colorSpace = .sRGB
         let root = try XCTUnwrap(access.panel?.contentView)
         let preview = try XCTUnwrap(views(root, NSImageView.self).first)
         XCTAssertEqual(preview.imageScaling, .scaleProportionallyUpOrDown)
