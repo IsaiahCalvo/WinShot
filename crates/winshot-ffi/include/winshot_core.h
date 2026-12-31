@@ -193,6 +193,9 @@ WINSHOT_API int32_t winshot_pixels_decode(const uint8_t *data, size_t len, uint3
 
 WINSHOT_API int32_t winshot_scroll_begin(winshot_bgra first, uint32_t axis, size_t budget, winshot_scroll_handle **out);
 WINSHOT_API int32_t winshot_scroll_feed(winshot_scroll_handle *session, winshot_bgra next, int32_t *offset);
+/* Render a downscaled healed live preview without consuming the session.
+   Zero selects 408 pixels across. Free out->buffer with winshot_buffer_free. */
+WINSHOT_API int32_t winshot_scroll_preview(const winshot_scroll_handle *session, uint32_t max_cross, winshot_raster *out);
 /* Rows overwritten at the advancing edge by the last successful feed. */
 /* Bit 0: trailing content still loading. Bit 1: stationary side rail. */
 WINSHOT_API uint32_t winshot_scroll_review_flags(const winshot_scroll_handle *session);

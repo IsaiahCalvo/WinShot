@@ -1,10 +1,10 @@
-//! Export-only repairs. Never feed modified pixels into displacement matching.
-use super::{Axis, Image, Rect, View};
+//! Output repairs. Never feed modified pixels into displacement matching.
+use super::{Axis, Image, Rect, View, preview::Canvas};
 
 #[derive(Clone, Copy)]
 pub(super) struct Patch {
-    rect: Rect,
-    background: [u8; 4],
+    pub(super) rect: Rect,
+    pub(super) background: [u8; 4],
 }
 
 impl Patch {
@@ -219,15 +219,12 @@ impl Caret {
         None
     }
 
-    pub(super) fn paint(mut self, output: &mut Image, extra: usize) {
+    pub(super) fn paint(&self, output: &mut impl Canvas, extra: usize) {
+        let mut r = self.patch.rect;
         if self.trailing {
-            self.patch.rect.y += extra as i32;
+            r.y += extra as i32;
         }
-        if let Ok(region) = output.view().subview(self.patch.rect)
-            && super::same_pixels(region, self.ink.view())
-        {
-            self.patch.paint(output);
-        }
+        output.erase(r, self.ink.view(), self.patch.background);
     }
 }
 
@@ -640,10 +637,9 @@ impl Rail {
         self.background = background;
         true
     }
-    pub(super) fn paint(self, out: &mut Image, bands: (usize, usize)) {
+    pub(super) fn paint(&self, out: &mut impl Canvas, bands: (usize, usize), extra: usize) {
         let v = self.original.view();
         let n = self.axis.dimensions(v).0;
-        let extra = self.axis.dimensions(out.view()).0 - n;
         let (x, y) = (self.rect.x, self.rect.y);
         let at = |i: usize| {
             if self.axis == Axis::Vertical {
@@ -664,10 +660,8 @@ impl Rail {
             );
         }
         let line = self.background.view();
-        for i in self.split..self.split + extra {
-            let (x, y) = at(i);
-            out.blit(line, x, y);
-        }
+        let (x, y) = at(self.split);
+        out.extend(line, x, y, self.axis, extra);
         let end = (n - bands.1).max(self.split);
         if self.split == end {
             return;
@@ -865,11 +859,9 @@ impl Widgets {
         });
     }
 
-    pub(super) fn paint(self, out: &mut Image, low: i32, high: i32) {
-        let height = out.view().height() as i32 - (high - low);
-        for item in self.items {
+    pub(super) fn paint(&self, out: &mut impl Canvas, low: i32, high: i32, height: i32) {
+        for item in &self.items {
             let r = item.rect;
-            let x = 4 * r.x as usize..4 * (r.x + r.width) as usize;
             let anchor = if 2 * r.y + r.height < height {
                 low
             } else {
@@ -885,10 +877,12 @@ impl Widgets {
                         continue;
                     }
                     if let Some(clean) = &item.clean[(y - item.first) as usize] {
-                        let row = &mut out.row_mut((y - low) as usize)[x.clone()];
-                        if row == item.ink.view().row(i as usize) {
-                            row.copy_from_slice(clean);
-                        }
+                        out.restore(
+                            r.x as usize,
+                            (y - low) as usize,
+                            item.ink.view().row(i as usize),
+                            clean,
+                        );
                     }
                 }
             }

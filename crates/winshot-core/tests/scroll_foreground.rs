@@ -14,15 +14,33 @@ const END: i32 = 960;
 const DARK: [u8; 4] = [16, 14, 14, 255];
 const INK: [u8; 4] = [213, 213, 214, 255];
 
+fn check_preview(session: &Session, expected: Image) {
+    let preview = session.preview(408).unwrap();
+    let got = preview.view();
+    let want = expected.view();
+    assert_eq!(got.width(), 408);
+    assert_eq!(got.height(), want.height() * 408 / want.width());
+    for y in 0..got.height() {
+        let sy = (2 * y + 1) * want.height() / (2 * got.height());
+        for x in 0..got.width() {
+            let sx = (2 * x + 1) * want.width() / (2 * got.width());
+            assert_eq!(got.pixel(x, y), want.pixel(sx, sy), "preview at {x},{y}");
+        }
+    }
+}
+
 fn check(steps: &[i32], draw: impl Fn(i32, i32) -> Image) {
     let first = draw(steps[0], H);
     let mut s = Session::begin(Vertical, first.view(), IMAGE_BUDGET).unwrap();
-    for pair in steps.windows(2) {
+    for (i, pair) in steps.windows(2).enumerate() {
         assert_eq!(
             s.feed(draw(pair[1], H).view()).map(|m| m.offset),
             Ok(pair[1] - pair[0]),
             "{pair:?}"
         );
+        if matches!(i + 2, 2 | 4 | 8) && steps[0] == 0 {
+            check_preview(&s, draw(0, H + pair[1]));
+        }
     }
     assert_eq!(s.review_flags() & 2, 0);
     let actual = s.finish_complete().unwrap();
@@ -627,6 +645,10 @@ fn dense_t3(left: i32, margin: i32) {
     for p in (80..=END).step_by(80) {
         assert_eq!(s.feed(draw(p, H).view()).unwrap().offset, 80);
         assert_eq!(s.review_flags(), 0, "at {p}");
+        // Independently render one copy of each rail and one bottom prompt.
+        if matches!(p / 80 + 1, 2 | 4 | 8) {
+            check_preview(&s, draw(0, H + p));
+        }
     }
     let out = s.finish_complete().unwrap();
     let expected = draw(0, H + END);
@@ -704,5 +726,38 @@ fn moving_browser_scrollbar_is_not_a_fixed_column() {
     for p in [60, 150, 270, 390] {
         s.feed(draw(p).view()).unwrap();
         assert_eq!(s.review_flags(), 0, "at {p}");
+    }
+}
+
+#[test]
+fn live_preview_bounds_and_latency() {
+    use std::time::Instant;
+    let page = pattern(1920, 5400, 147);
+    let frame = |p| page.view().subview(rect(0, p, 1920, 1080)).unwrap();
+    let mut session = Session::begin(Vertical, frame(0), IMAGE_BUDGET).unwrap();
+    for i in 1..=8 {
+        assert_eq!(session.feed(frame(i * 540)).unwrap().offset, 540);
+    }
+    for limit in [1, 0, 408, u32::MAX] {
+        let image = session.preview(limit).unwrap();
+        let v = image.view();
+        assert!(v.width() <= if limit == 0 { 408 } else { limit as usize });
+        assert!(v.width() * v.height() * 4 <= 1536 * 1024);
+    }
+    let mut times = [0; 31];
+    for time in &mut times {
+        let start = Instant::now();
+        std::hint::black_box(session.preview(408).unwrap());
+        *time = start.elapsed().as_micros();
+    }
+    times.sort_unstable();
+    eprintln!(
+        "1920x5400 preview: median {} us, p95 {} us, {} bytes",
+        times[15],
+        times[29],
+        session.preview(408).unwrap().into_bytes().len()
+    );
+    if !cfg!(debug_assertions) {
+        assert!(times[15] < 2000, "median {} us", times[15]);
     }
 }

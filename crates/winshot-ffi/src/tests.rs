@@ -206,6 +206,15 @@ fn ffi_scroll_owns_frames_and_finish_consumes_session() {
             0
         );
         assert_eq!(delta, 40);
+        assert_ne!(winshot_scroll_preview(ptr::null(), 0, &mut result), 0);
+        assert_ne!(winshot_scroll_preview(session, 0, ptr::null_mut()), 0);
+        for limit in [0, 16] {
+            assert_eq!(winshot_scroll_preview(session, limit, &mut result), 0);
+            assert_eq!(result.width, if limit == 0 { width } else { limit });
+            assert_eq!(result.buffer.len, result.stride * result.height as usize);
+            winshot_buffer_free(result.buffer);
+            result.buffer = EMPTY;
+        }
         assert_eq!(winshot_scroll_finish(session, &mut result), 0);
         assert_eq!(result.height, 150);
         assert_eq!(

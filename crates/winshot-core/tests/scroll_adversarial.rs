@@ -37,7 +37,17 @@ fn run(axis: Axis, steps: &[i32], frame: impl Fn(i32, usize) -> Image) -> Image 
         );
         previous = pos;
     }
-    session.finish_complete().unwrap()
+    let preview = session.preview(408).unwrap();
+    let output = session.finish_complete().unwrap();
+    let (small, large) = (preview.view(), output.view());
+    for y in 0..small.height() {
+        for x in 0..small.width() {
+            let sx = (2 * x + 1) * large.width() / (2 * small.width());
+            let sy = (2 * y + 1) * large.height() / (2 * small.height());
+            assert_eq!(small.pixel(x, y), large.pixel(sx, sy), "preview at {x},{y}");
+        }
+    }
+    output
 }
 
 fn sweep(axis: Axis, steps: &[i32]) {

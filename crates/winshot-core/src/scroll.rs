@@ -1,4 +1,5 @@
 mod overlays;
+mod preview;
 use crate::{
     Error, Result,
     geometry::Rect,
@@ -1622,6 +1623,12 @@ impl Session {
         })
     }
 
+    /// Sample the current healed canvas without changing the next feed or export.
+    /// Zero selects 408 pixels across. The preview never upscales.
+    pub fn preview(&self, max_cross: u32) -> Result<Image> {
+        self.render_preview(max_cross)
+    }
+
     /// Finish a complete capture. An unresolved ambiguity or size limit refuses the export.
     pub fn finish_complete(self) -> Result<Image> {
         if let Some(error) = self.incomplete {
@@ -1660,12 +1667,13 @@ impl Session {
                 );
             }
             let mut output = Image::from_bgra(w as u32, (h + extra) as u32, bytes)?;
-            self.widgets.paint(&mut output, self.low, self.high);
+            self.widgets
+                .paint(&mut output, self.low, self.high, h as i32);
             if let Some(caret) = self.caret {
                 caret.paint(&mut output, extra);
             }
             for rail in self.rails {
-                rail.paint(&mut output, self.bands);
+                rail.paint(&mut output, self.bands, extra);
             }
             return Ok(output);
         }
@@ -1676,7 +1684,7 @@ impl Session {
             offset += tile.rect.width;
         }
         for rail in self.rails {
-            rail.paint(&mut output, self.bands);
+            rail.paint(&mut output, self.bands, extra);
         }
         Ok(output)
     }
