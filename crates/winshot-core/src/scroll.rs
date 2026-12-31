@@ -1,8 +1,10 @@
+mod overlays;
 use crate::{
     Error, Result,
     geometry::Rect,
     pixels::{IMAGE_BUDGET, Image, View},
 };
+use overlays::{Caret, Patch, Scrollbar};
 use std::collections::{HashMap, VecDeque};
 use winshot_kernels::scroll::{self as kernel, LANES, Row, SAMPLES, Strip};
 
@@ -233,6 +235,10 @@ fn profile(view: View<'_>, axis: Axis, rows: &mut Vec<Row>) {
                 })
             });
             for y in 0..length {
+                #[cfg(target_arch = "aarch64")]
+                if y + 3 < length {
+                    kernel::prefetch_wide(view.row(y + 3).as_chunks::<4>().0, &starts);
+                }
                 rows.push(kernel::wide_signature(
                     view.row(y).as_chunks::<4>().0,
                     &starts,
@@ -628,6 +634,7 @@ impl CanvasProfile {
 }
 
 struct Tile {
+    thumb: Option<Patch>,
     frame: Image,
     rect: Rect,
 }
@@ -793,6 +800,8 @@ struct Excursion {
 }
 
 pub struct Session {
+    scrollbar: Scrollbar,
+    caret: Option<Caret>,
     excursion: Option<Excursion>,
     last_growth: usize,
     last_step: i32,
@@ -842,6 +851,8 @@ impl Session {
         let mut last = Vec::new();
         profile(first, axis, &mut last);
         Ok(Self {
+            scrollbar: Scrollbar::default(),
+            caret: None,
             excursion: None,
             last_growth: 0,
             last_step: 0,
@@ -860,6 +871,7 @@ impl Session {
             bounds: first.bounds(),
             tiles: VecDeque::from([Tile {
                 frame: initial,
+                thumb: None,
                 rect: first.bounds(),
             }]),
             bands: (0, 0),
@@ -907,6 +919,8 @@ impl Session {
         let start = if end { length - count } else { 0 };
         let strip = frame.crop(self.axis.rect(frame, start, count))?;
         let tile = Tile {
+            thumb: Patch::thumb(self.axis, frame)
+                .and_then(|p| p.clip(self.axis.rect(frame, start, count))),
             rect: strip.view().bounds(),
             frame: strip,
         };
@@ -1183,6 +1197,13 @@ impl Session {
                 bands = detected;
             }
             if self.low == self.high {
+                let first = self.tiles[0].view();
+                if self.axis == Axis::Vertical {
+                    self.caret = Caret::detect(first, frame, bands);
+                }
+                let thumb = Patch::thumb(self.axis, first);
+                self.scrollbar.observe(self.axis, thumb, self.offset);
+                self.tiles[0].thumb = thumb;
                 for lane in 0..LANES {
                     if strip_is_static(&self.last, incoming, lane) {
                         self.pinned |= 1 << lane;
@@ -1246,10 +1267,36 @@ impl Session {
                     replace = edge - growth;
                 }
             }
+            // Shift the seam past a local disagreement near the outgoing
+            // edge (e.g. a floating chat button). Use only the nearer half
+            // of the aligned overlap so the opposite control stays outside.
+            let body_overlap = overlap - bands.0 - bands.1;
+            let rows = &self.canvas.rows[self.canvas.start..];
+            let limit = (length / 3).min(body_overlap / 2);
+            for d in (guard..limit).rev() {
+                let (a, b) = if forward {
+                    (
+                        &rows[rows.len() - 1 - band - d],
+                        &incoming[overlap - 1 - band - d],
+                    )
+                } else {
+                    (&rows[band + d], &incoming[growth + band + d])
+                };
+                let changed = (0..LANES)
+                    .filter(|&i| self.pinned & (1 << i) == 0 && a[i].hash != b[i].hash)
+                    .count();
+                if (1..=2).contains(&changed) {
+                    replace = replace.max(band + (d + 8).min(limit));
+                    break;
+                }
+            }
+            let thumb = Patch::thumb(self.axis, frame);
+            self.scrollbar.observe(self.axis, thumb, position);
             let first = &mut self.tiles[0];
             if self.axis == Axis::Vertical
                 && self.low == self.high
                 && forward
+                && thumb.is_none()
                 && bands == (0, 0)
                 && same_pixels(
                     first
@@ -1271,6 +1318,7 @@ impl Session {
                 let start = if forward { length - count } else { 0 };
                 let strip = frame.crop(self.axis.rect(frame, start, count))?;
                 let tile = Tile {
+                    thumb: thumb.and_then(|p| p.clip(self.axis.rect(frame, start, count))),
                     rect: strip.view().bounds(),
                     frame: strip,
                 };
@@ -1313,6 +1361,13 @@ impl Session {
         if extra == 0 {
             return Ok(self.tiles.pop_front().unwrap().frame);
         }
+        for tile in &mut self.tiles {
+            if let Some(thumb) = tile.thumb
+                && self.scrollbar.matches(self.axis, thumb)
+            {
+                thumb.paint(&mut tile.frame);
+            }
+        }
         if self.axis == Axis::Vertical {
             let mut bytes = Vec::new();
             if self.tiles[0].rect.y == 0 {
@@ -1329,6 +1384,9 @@ impl Session {
                 );
             }
             let mut output = Image::from_bgra(w as u32, (h + extra) as u32, bytes)?;
+            if let Some(caret) = self.caret {
+                caret.paint(&mut output, extra);
+            }
             for rail in self.rails {
                 rail.paint(&mut output);
             }
@@ -1374,6 +1432,7 @@ fn trim_edge(tiles: &mut VecDeque<Tile>, axis: Axis, forward: bool, mut trim: us
             // Small scroll ticks can expose a single row behind a tall
             // footer. Do not retain a footer-sized backing store per tick.
             if (size - trim) * 2 < axis.dimensions(tile.frame.view()).0 {
+                tile.thumb = tile.thumb.and_then(|p| p.clip(tile.rect));
                 tile.frame = tile
                     .frame
                     .view()

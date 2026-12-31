@@ -567,3 +567,79 @@ fn retina_window_corners_do_not_repeat_at_interior_seams() {
         verify(output, &page);
     }
 }
+
+#[test]
+fn split_export_preserves_one_list_and_removes_caret_and_fading_thumb() {
+    let mut page = pattern(800, 1440, 28);
+    let bg = [225, 235, 245, 255];
+    let rail = [40, 31, 28, 255];
+    page.fill(rect(768, 0, 32, 1440), bg);
+    page.fill(rect(0, 0, 200, 1440), rail);
+    for y in (18..450).step_by(31) {
+        page.fill(rect(12, y, 110 + y % 38, 11), [133, 145, 151, 255]);
+    }
+    let mut expected = page.view().crop(page.view().bounds()).unwrap();
+    expected.fill(rect(200, 0, 600, 42), [30, 34, 38, 255]);
+    expected.fill(rect(200, 1392, 600, 48), [60, 64, 68, 255]);
+    for reverse in [false, true] {
+        let mut steps: Vec<_> = (0..=8).map(|i| i * 120).collect();
+        if reverse {
+            steps.reverse();
+        }
+        let result = run(Vertical, &steps, |p, i| {
+            let mut frame = page.view().crop(rect(0, p, 800, 480)).unwrap();
+            frame.blit(expected.view().subview(rect(0, 0, 200, 480)).unwrap(), 0, 0);
+            frame.blit(
+                expected.view().subview(rect(200, 0, 600, 42)).unwrap(),
+                200,
+                0,
+            );
+            frame.blit(
+                expected.view().subview(rect(200, 1392, 600, 48)).unwrap(),
+                200,
+                432,
+            );
+            if i % 2 == 0 {
+                frame.fill(rect(410, 448, 3, 21), [255; 4]);
+            }
+            if i % 4 != 1 {
+                frame.fill(rect(782, 58 + p / 4, 9, 82), [80 + i as u8 * 13; 4]);
+            }
+            frame
+        });
+        verify(result, &expected);
+    }
+}
+
+#[test]
+fn edge_marker_that_moves_with_the_document_survives() {
+    let mut page = pattern(640, 960, 247);
+    page.fill(rect(608, 0, 32, 960), [255; 4]);
+    page.fill(rect(620, 280, 8, 88), [72, 75, 77, 255]);
+    let output = run(Vertical, &[0, 90, 180, 270, 360, 450, 480], |p, _| {
+        page.view().crop(rect(0, p, 640, 480)).unwrap()
+    });
+    verify(output, &page);
+}
+
+#[test]
+fn jump_button_beyond_the_normal_seam_guard_does_not_repeat() {
+    let page = pattern(800, 1440, 92);
+    for reverse in [false, true] {
+        let mut steps: Vec<_> = (0..=8).map(|i| i * 120).collect();
+        if reverse {
+            steps.reverse();
+        }
+        let output = run(Vertical, &steps, |p, i| {
+            let mut frame = page.view().crop(rect(0, p, 800, 480)).unwrap();
+            if (1..=6).contains(&i) {
+                frame.fill(
+                    rect(340, if reverse { 78 } else { 368 }, 120, 34),
+                    [19, 45, 188, 255],
+                );
+            }
+            frame
+        });
+        verify(output, &page);
+    }
+}

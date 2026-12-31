@@ -192,7 +192,9 @@ final class ScrollStream {
         // Rounded transparent corners must never turn into black wedges
         // when a strip is converted from premultiplied to straight BGRA.
         config.shouldBeOpaque = true
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+        // Let WindowServer deliver each changed frame. A 60 Hz throttle
+        // can skip an early refresh and lose a fast flick's only overlap.
+        config.minimumFrameInterval = .zero
         config.queueDepth = 4
         let source = SCStream(filter: filter, configuration: config, delegate: frames)
         try source.addStreamOutput(frames, type: .screen,
