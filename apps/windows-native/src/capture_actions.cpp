@@ -1698,20 +1698,13 @@ void SaveFlatImage(HWND owner,const Image& image,bool webp,SaveDialogHook hook) 
 
 void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
 #ifdef WINSHOT_USE_RUST_CORE
-    struct Stitcher {
-        winshot_scroll_handle* value{};
-        ~Stitcher() { winshot_scroll_free(value); }
-    } stitcher;
     const ScrollTarget target{area};
-    {
-        const auto first=target.Read(desktop);
-        if (first.pixels.empty()) {
-            MessageBoxW(owner,L"Select a rectangle inside one unobstructed scrolling pane.",L"Scrolling capture",MB_ICONINFORMATION);
-            return;
-        }
-        if (winshot_scroll_begin(CoreImage(first),WINSHOT_VERTICAL,128u*1024*1024,&stitcher.value)!=WINSHOT_OK)
-            Check(E_FAIL);
+    auto first=target.Read(desktop);
+    if (first.pixels.empty()) {
+        MessageBoxW(owner,L"Select a rectangle inside one unobstructed scrolling pane.",L"Scrolling capture",MB_ICONINFORMATION);
+        return;
     }
+    ScrollSession stitcher(std::move(first));
     const auto instance = GetModuleHandleW(nullptr);
     constexpr auto name = L"WinShotX.Native.Scroll";
     const WNDCLASSW cls{0, ScrollProc, 0, 0, instance, nullptr, LoadCursorW(nullptr, IDC_ARROW),
@@ -1722,19 +1715,25 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
     MONITORINFO monitor{sizeof(monitor)};
     if (!GetMonitorInfoW(MonitorFromRect(&area,MONITOR_DEFAULTTONEAREST),&monitor)) Check(E_FAIL);
     const auto work=monitor.rcWork;
-    constexpr int width=434,height=142;
+    constexpr int width=434,height=182;
     const auto x=std::max(work.left,std::min(area.left,work.right-width));
     const auto y=area.bottom+height+8<=work.bottom ? area.bottom+8 : std::max(work.top,area.top-height-8);
     state.window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, name, L"Scrolling capture", WS_POPUP | WS_CAPTION | WS_SYSMENU,
         x,y,width,height,owner,nullptr,instance,&state);
     if (!state.window) Check(HRESULT_FROM_WIN32(GetLastError()));
     SetAppWindowIcons(state.window);
-    const auto status=Control(state.window,L"STATIC",L"1 frame. Start automatic scrolling or scroll down and add a frame.",
+    const auto status=Control(state.window,L"STATIC",L"Choose a direction and start, or scroll manually and add a frame.",
         SS_LEFT,12,10,398,42,10);
-    const auto start=Control(state.window,L"BUTTON",L"Start",BS_PUSHBUTTON,12,59,90,30,4);
-    Control(state.window,L"BUTTON",L"Add frame",BS_PUSHBUTTON,110,59,94,30,1);
-    const auto stop=Control(state.window,L"BUTTON",L"Finish",BS_PUSHBUTTON,212,59,106,30,2);
-    Control(state.window,L"BUTTON",L"Cancel",BS_PUSHBUTTON,326,59,82,30,3);
+    Control(state.window,L"STATIC",L"Auto direction",SS_LEFT,12,56,110,22,11);
+    const auto selector=Control(state.window,L"COMBOBOX",L"",CBS_DROPDOWNLIST | WS_TABSTOP,128,52,130,136,6);
+    for (auto label : {L"Down",L"Up",L"Right",L"Left"})
+        SendMessageW(selector,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
+    ScrollWay way=ScrollWay::Down;
+    SendMessageW(selector,CB_SETCURSEL,0,0);
+    const auto start=Control(state.window,L"BUTTON",L"Start",BS_PUSHBUTTON,12,95,90,30,4);
+    Control(state.window,L"BUTTON",L"Add frame",BS_PUSHBUTTON,110,95,94,30,1);
+    const auto stop=Control(state.window,L"BUTTON",L"Finish",BS_PUSHBUTTON,212,95,106,30,2);
+    Control(state.window,L"BUTTON",L"Cancel",BS_PUSHBUTTON,326,95,82,30,3);
     ShowWindow(state.window, SW_SHOWNOACTIVATE);
     unsigned added=1,still=0;
     int step=1;
@@ -1750,13 +1749,15 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
     const auto pause=[&](PCWSTR text,bool incomplete) {
         KillTimer(state.window,1);
         running=false;
+        EnableWindow(selector,TRUE);
         partial=incomplete;
         SetWindowTextW(start,L"Start");
         SetWindowTextW(stop,partial ? L"Keep partial" : L"Finish");
         SetWindowTextW(status,text);
     };
     const auto advance=[&] {
-        if (!unobstructed([&]{return target.Clear();}) || !PostMessageW(target.pane,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA*step),
+        if (!unobstructed([&]{return target.Clear();}) || !PostMessageW(target.pane,
+                Sideways(way) ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL,MAKEWPARAM(0,ScrollDelta(way,step)),
                 MAKELPARAM(target.center.x,target.center.y))) {
             pause(L"Pane covered or moved. Restore it and add a frame, or keep the partial capture.",true);
             return;
@@ -1769,10 +1770,24 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
         TranslateMessage(&message);
         DispatchMessageW(&message);
         switch (std::exchange(state.command,0)) {
+        case 6: {
+            const auto index=SendMessageW(selector,CB_GETCURSEL,0,0);
+            if (index==CB_ERR || running) break;
+            const auto selected=static_cast<ScrollWay>(index);
+            if (stitcher.Locked() && Sideways(selected)!=stitcher.Horizontal()) {
+                SendMessageW(selector,CB_SETCURSEL,static_cast<WPARAM>(way),0);
+                SetWindowTextW(status,L"Reverse on the same axis, or start a new capture to change axes.");
+            } else if (selected!=way) {
+                way=selected;
+                step=1;
+            }
+            break;
+        }
         case 4:
             if (running) pause(L"Paused. Scroll manually and add a frame, or start again.",partial);
             else {
                 running=true;
+                EnableWindow(selector,FALSE);
                 still=0;
                 SetWindowTextW(start,L"Pause");
                 SetWindowTextW(status,L"Measuring scroll distance...");
@@ -1790,7 +1805,7 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
                 break;
             }
             int32_t offset{};
-            const auto result=winshot_scroll_feed(stitcher.value,CoreImage(frame),&offset);
+            const auto result=stitcher.Feed(CoreImage(frame),way,running,offset);
             if (result!=WINSHOT_OK) {
                 pause(result==WINSHOT_LIMIT ? L"Capture limit reached. Keep the partial image or cancel." :
                     L"Tracking lost. Scroll back to overlap the last frame, then click Add frame.",true);
@@ -1803,7 +1818,15 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
                 partial=false;
                 SetWindowTextW(stop,L"Finish");
                 SetWindowTextW(status,(std::to_wstring(added)+L" frames. Last movement: "+std::to_wstring(offset)+L" px.").c_str());
-                if (running) step=std::clamp(Height(area)*step/(2*abs(offset)),1,4);
+                if (!running) {
+                    way=stitcher.Horizontal() ? (offset>0 ? ScrollWay::Right : ScrollWay::Left)
+                                             : (offset>0 ? ScrollWay::Down : ScrollWay::Up);
+                    SendMessageW(selector,CB_SETCURSEL,static_cast<WPARAM>(way),0);
+                    step=1;
+                } else {
+                    const int length=stitcher.Horizontal() ? Width(area) : Height(area);
+                    step=std::clamp(length*step/(2*abs(offset)),1,4);
+                }
             } else if (!running) {
                 SetWindowTextW(status,L"No movement. Scroll a little further and add a frame.");
             } else if (++still>=3) {
@@ -1815,8 +1838,7 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
         }
         case 2: {
             struct Raster { winshot_raster value{}; ~Raster() { winshot_buffer_free(value.buffer); } } raster;
-            const auto finish=partial ? winshot_scroll_finish_partial : winshot_scroll_finish;
-            if (finish(std::exchange(stitcher.value,nullptr),&raster.value)!=WINSHOT_OK) Check(E_FAIL);
+            if (stitcher.Finish(partial,&raster.value)!=WINSHOT_OK) Check(E_FAIL);
             const auto& out=raster.value;
             if (out.stride!=out.width*4ull) Check(E_FAIL);
             ShowWindow(state.window,SW_HIDE);

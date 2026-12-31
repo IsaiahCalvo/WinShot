@@ -713,7 +713,7 @@ internal static class ScrollHintText
     public static string? For(ScrollHint hint) => hint switch
     {
         ScrollHint.SlowDown => "Uncertain join · Scroll back a little",
-        ScrollHint.AlreadyCaptured => "Already captured — scroll down to continue",
+        ScrollHint.AlreadyCaptured => "Already captured — scroll past the captured area",
         ScrollHint.MoveCursorHere => "Move the pointer over the region to keep scrolling",
         _ => null,
     };

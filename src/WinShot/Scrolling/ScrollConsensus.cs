@@ -30,6 +30,12 @@ internal static class ScrollConsensus
     internal static SeamMatch Measure(SD.Bitmap before, SD.Bitmap after, bool horizontal,
         int leading, int trailing, Workspace? workspace = null)
     {
+        return MeasureLanes(before, after, horizontal, leading, trailing, workspace, wide: false);
+    }
+
+    private static SeamMatch MeasureLanes(SD.Bitmap before, SD.Bitmap after, bool horizontal,
+        int leading, int trailing, Workspace? workspace, bool wide)
+    {
         int length = horizontal ? before.Width : before.Height;
         int cross = horizontal ? before.Height : before.Width;
         int start = Math.Clamp(leading, 0, length);
@@ -37,7 +43,8 @@ internal static class ScrollConsensus
         if (end - start <= 24 || cross < 3 || before.Size != after.Size || ReferenceEquals(before, after))
             return default;
 
-        int lanes = Math.Clamp(cross / 64, 3, 24);
+        int lanes = wide ? 3 : Math.Clamp(cross / 64, 3, 24);
+        SeamMatch result;
         var bounds = new SD.Rectangle(SD.Point.Empty, before.Size);
         var a = before.LockBits(bounds, ImageLockMode.ReadOnly, ImageStitcher.ReadFormat(before));
         try
@@ -57,8 +64,8 @@ internal static class ScrollConsensus
                 for (int lane = 0; lane < lanes; lane++)
                 {
                     int x0 = cross * lane / lanes, x1 = cross * (lane + 1) / lanes;
-                    Sample(a, horizontal, x0, x1, start, end, first);
-                    Sample(b, horizontal, x0, x1, start, end, second);
+                    Sample(a, horizontal, x0, x1, start, end, first, wide);
+                    Sample(b, horizontal, x0, x1, start, end, second, wide);
                     if (first.AsSpan(start, end - start).SequenceEqual(second.AsSpan(start, end - start)))
                         continue;
 
@@ -102,22 +109,30 @@ internal static class ScrollConsensus
                 for (int d = 1; d < length; d++)
                     if (votes[d] > votes[winner]) winner = d;
                 int support = winner == 0 ? 0 : votes[winner - 1] + votes[winner] + votes[winner + 1];
-                if (support < 2 || support * 2 <= candidates)
-                    return new(0, support, candidates, candidates > 0);
-                return new(winner, support, candidates, false);
+                result = support < 2 || support * 2 <= candidates
+                    ? new(0, support, candidates, candidates > 0)
+                    : new(winner, support, candidates, false);
             }
             finally { after.UnlockBits(b); }
         }
         finally { before.UnlockBits(a); }
+        // At a short overlap each narrow lane may see only repeated glyphs.
+        // Retry across thirds, still requiring two independent votes.
+        if (!wide && result.Offset == 0 && lanes > 3)
+        {
+            var wider = MeasureLanes(before, after, horizontal, leading, trailing, workspace, wide: true);
+            if (wider.Offset > 0) return wider;
+        }
+        return result;
     }
 
     private static ulong Patch(ulong[] rows, int y) =>
         (rows[y] * ImageStitcher.FnvPrime ^ rows[y - 2]) * ImageStitcher.FnvPrime ^ rows[y - 4];
 
     private static unsafe void Sample(BitmapData image, bool horizontal, int x0, int x1,
-        int start, int end, ulong[] rows)
+        int start, int end, ulong[] rows, bool wide)
     {
-        int step = Math.Max(1, (x1 - x0) / 20);
+        int step = Math.Max(1, (x1 - x0) / (wide ? 96 : 20));
         int along = horizontal ? 4 : image.Stride;
         int across = horizontal ? image.Stride : 4;
         for (int y = start; y < end; y++)

@@ -24,6 +24,11 @@ internal static class StationaryViewportDetector
     private const int SideBlockWidth = 8;
     private const int TileWidth = 8;
     private const int TileHeight = 8;
+    // A tile can include part of the body and the overlay adds one
+    // sampling step of padding. Prefer a precise edge within that span.
+    internal static int FooterExtent(int edge, int overlay) =>
+        edge > 0 && overlay <= edge + TileHeight + Step ? edge : Math.Max(edge, overlay);
+
     private const int Tolerance = 12;
     private const double StableRatio = 0.86;
     private const double ShiftAdvantage = 0.04;

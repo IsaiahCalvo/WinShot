@@ -342,6 +342,21 @@ public static class ScrollMatcher
         return FindOffsetByCorrelation(previous, current, topBand, bottomBand, expectedOffset);
     }
 
+    // The exact column matcher cannot track subpixel color changes. Rotate
+    // private copies only on a miss so both axes share the same noise gates.
+    internal static int FindHorizontalOffset(SD.Bitmap before, SD.Bitmap after, int left, int right)
+    {
+        using var a = (SD.Bitmap)before.Clone();
+        using var b = (SD.Bitmap)after.Clone();
+        a.RotateFlip(SD.RotateFlipType.Rotate90FlipNone);
+        b.RotateFlip(SD.RotateFlipType.Rotate90FlipNone);
+        var previous = FrameSignature.Build(a);
+        var current = FrameSignature.Build(b);
+        int forward = FindOffset(previous, current, left, right);
+        int backward = FindOffset(current, previous, left, right);
+        return forward > 0 && backward > 0 ? 0 : forward - backward;
+    }
+
     private static int FindOffsetByCorrelation(FrameSignature prev, FrameSignature curr, int topBand, int bottomBand,
         int expectedOffset = 0)
     {

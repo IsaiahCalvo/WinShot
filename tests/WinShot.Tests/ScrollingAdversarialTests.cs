@@ -17,7 +17,7 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
     [InlineData(1200, 900, 675)]
     public async Task ViewportThroughput(int width, int height, int step)
     {
-        int count = step == 64 ? 18 : 10;
+        int count = step == 64 ? 18 : 33;
         var region = new SD.Rectangle(0, 0, width, height);
         using var page = new SD.Bitmap(width, height + count * step, PixelFormat.Format32bppRgb);
         using (var g = SD.Graphics.FromImage(page))
@@ -63,7 +63,9 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
         static double Median(List<double> samples) => samples.Order().ElementAt(samples.Count / 2);
         output.WriteLine($"{width}x{height}, {step}px step, signature + match {Median(processing):F2} ms, " +
             $"RGB clone {Median(source):F2} ms, paced interval {Median(intervals):F2} ms, " +
-            $"mean active rate {step * 1000 / intervals.Average():F0} px/s");
+            $"mean {intervals.Average():F3} ms over {intervals.Count} intervals, " +
+            $"{1000 / intervals.Average():F2} fps, {step * 1000 / intervals.Average():F0} px/s, " +
+            $"longest interval {intervals.Max():F3} ms");
         Assert.NotNull(result);
         Assert.Equal(height + (count - 1) * step, result.Height);
         using var expected = page.Clone(new SD.Rectangle(SD.Point.Empty, result.Size), PixelFormat.Format32bppArgb);
@@ -201,6 +203,23 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task LongReversalHealsAcrossBufferBlocksWithoutRepeatedFooter()
+    {
+        using var page = Page(false, 3900);
+        int[] positions = [1950, 1650, 1350, 1050, 750, 450, 150, 0,
+            .. Enumerable.Range(1, 13).Select(i => i * 300)];
+        void Paint(SD.Bitmap image, int _)
+        {
+            using var g = SD.Graphics.FromImage(image);
+            g.FillRectangle(SD.Brushes.Navy, 0, 0, Cross, 38);
+            g.FillRectangle(SD.Brushes.Coral, 0, image.Height - 42, Cross, 42);
+        }
+        using var result = await Manual(page, false, positions, Paint);
+        Paint(page, 0);
+        EqualPixels(page, result);
+    }
+
+    [Fact]
     public async Task ManualCadenceRelaxesAtRestAndResumesImmediately()
     {
         using var page = Page(false, 160);
@@ -236,7 +255,9 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
         void Wheel(int delta, bool sideways)
         {
             if (++inputCount > 50) { done.Cancel(); return; }
-            if (sideways != horizontal || Math.Sign(delta) != sign) return;
+            var packet = ScrollingCaptureService.WheelPacket(delta, sideways);
+            if (packet.Flags != (horizontal ? 0x1000u : 0x0800u) ||
+                Math.Sign(unchecked((int)packet.Data)) != sign) return;
             if (position >= 400 && stalled++ < 2) return;
             int movement = Math.Abs(delta / 120) * 55;
             largest = Math.Max(largest, movement);
@@ -255,8 +276,55 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
         EqualPixels(page, result);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AutoResumesInLastManualDirectionInsideCanvas(bool horizontal, bool reverse)
+    {
+        const int travel = 1200;
+        using var page = Page(horizontal, travel);
+        using var done = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        int position = travel / 2, inputs = 0;
+        int edge = reverse ? 0 : travel;
+        bool turned = false;
+        long now = 0;
+        var controls = new ScrollingCaptureService.Controls
+        {
+            Clock = () => now, AdvanceTime = ms => now += ms
+        };
+        bool Auto()
+        {
+            if (turned || position != edge) return true;
+            // Toggle to manual at the first edge. Move back just one
+            // notch inside the captured area, then turn Auto on again.
+            turned = true;
+            position += reverse ? 40 : -40;
+            return false;
+        }
+        void Wheel(int delta, bool sideways)
+        {
+            if (++inputs > 65) { done.Cancel(); return; }
+            if (sideways != horizontal) return;
+            position = Math.Clamp(position + (horizontal ? 1 : -1) * delta / 120 * 40, 0, travel);
+        }
+        var status = new List<string>();
+        using var result = await ScrollingCaptureService.RunControlledAsync(View(horizontal),
+            horizontal ? ScrollDirection.Horizontal : ScrollDirection.Vertical,
+            Auto, status.Add, _ => { }, done.Token, controls, paneScoped: true,
+            frameSource: _ => Crop(page, horizontal, position),
+            cursorSource: () => new SD.Point(20, 20), scrollInput: Wheel, reverse: reverse);
+        Assert.NotNull(result);
+        Assert.True(turned);
+        Assert.False(done.IsCancellationRequested);
+        Assert.Equal(travel - edge, position);
+        Assert.StartsWith("Reached", status[^1]);
+        EqualPixels(page, result);
+    }
+
     [Fact]
-    public async Task GmailRoundedPaneWithWideMarginsAndFifteenBottomBounces()
+    public async Task GmailRoundedPaneWithWideMarginsAndTwentyBottomBounces()
     {
         using var page = Page(false, 800);
         using (var g = SD.Graphics.FromImage(page))
@@ -274,7 +342,7 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
             g.FillEllipse(SD.Brushes.SlateGray, Cross - 12, frame.Height - 12, 24, 24);
         }
         int[] positions = [0, 180, 390, 580, 800,
-            .. Enumerable.Range(0, 15).SelectMany(i => new[] { 793 - i, 800 })];
+            .. Enumerable.Range(0, 20).SelectMany(i => new[] { 793 - i, 800 })];
         using var result = await Manual(page, false, positions, Paint);
         Paint(page, 0);
         EqualPixels(page, result);
@@ -364,6 +432,97 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
         if (horizontalHint) Assert.Equal(0, verticalTicks);
         Assert.Equal(pane, actual);
         Assert.Equal(100, offset);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task FlickWithChangingSubpixelColorsAndMomentum(bool horizontal, bool reverse)
+    {
+        // At a 16 ms cadence the first steps simulate 6,250 to 3,000 px/s.
+        int[] positions = [0, 100, 185, 260, 324, 372, 410, 440, 456, 463];
+        using var page = Page(horizontal, positions[^1]);
+        if (reverse) Array.Reverse(positions);
+        void Paint(SD.Bitmap frame, int index)
+        {
+            // Change the RGB balance of ink on alternate frames so exact
+            // hashes cannot match, as with a subpixel text rasterizer.
+            if (index % 2 == 0) return;
+            var data = frame.LockBits(View(horizontal), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            try
+            {
+                var row = new int[frame.Width];
+                for (int y = 0; y < frame.Height; y++)
+                {
+                    var ptr = data.Scan0 + y * data.Stride;
+                    System.Runtime.InteropServices.Marshal.Copy(ptr, row, 0, row.Length);
+                    for (int x = 0; x < row.Length; x++)
+                        if ((row[x] & 255) < 200) row[x] ^= 0x00030103;
+                    System.Runtime.InteropServices.Marshal.Copy(row, 0, ptr, row.Length);
+                }
+            }
+            finally { frame.UnlockBits(data); }
+        }
+        using var result = await Manual(page, horizontal, positions, Paint);
+        Assert.Equal(page.Size, result.Size);
+        for (int i = 0; i < Length + positions.Max(); i++)
+        {
+            int x = horizontal ? i : 120, y = horizontal ? 120 : i;
+            int diff = page.GetPixel(x, y).ToArgb() ^ result.GetPixel(x, y).ToArgb();
+            Assert.True(diff is 0 or 0x00030103, $"Wrong line at {i}");
+        }
+    }
+
+    [Fact]
+    public async Task RepetitiveThreadListWithDistinctTitlesAndFloatingJumpPill()
+    {
+        using var page = Page(false, 960);
+        using (var g = SD.Graphics.FromImage(page))
+        {
+            g.Clear(SD.Color.White);
+            g.TextRenderingHint = SD.Text.TextRenderingHint.ClearTypeGridFit;
+            var random = new Random(49);
+            for (int y = 0; y < page.Height; y += 40)
+            {
+                g.FillEllipse(SD.Brushes.DarkGray, 18, y + 4, 30, 30);
+                g.DrawString($"Thread #{random.Next()}   Updated {random.Next()}   Entry {random.Next()}",
+                    SD.SystemFonts.DefaultFont, SD.Brushes.Black, 88, y + 6);
+                g.DrawLine(SD.Pens.Silver, 0, y + 39, Cross, y + 39);
+            }
+        }
+        int[] positions = [0, 80, 200, 360, 520, 640, 800, 960];
+        void Paint(SD.Bitmap frame, int i)
+        {
+            if (i == positions.Length - 1) return;
+            using var g = SD.Graphics.FromImage(frame);
+            g.FillEllipse(SD.Brushes.Navy, 300, 401, 120, 34);
+            g.DrawString("Jump to bottom", SD.SystemFonts.DefaultFont, SD.Brushes.White, 310, 409);
+        }
+        using var result = await Manual(page, false, positions, Paint);
+        EqualPixels(page, result);
+    }
+
+    [Fact]
+    public void HoverUsesInnerPaneEvenWhenWindowAlreadySnapped()
+    {
+        var window = new SD.Rectangle(-1920, 0, 1920, 1140);
+        var sidebar = new SD.Rectangle(-1920, 104, 462, 986);
+        var chat = new SD.Rectangle(-1458, 50, 1452, 1090);
+        var nested = new SD.Rectangle(-760, 990, 452, 340);
+        SD.Rectangle? At(int x, int y) => ScrollPaneDetector.HoverPane(
+            [nested, sidebar, chat, window], new SD.Point(x, y), window, window);
+        Assert.Equal(sidebar, At(-1750, 477));
+        Assert.Equal(chat, At(-900, 477));
+        Assert.Equal(SD.Rectangle.Intersect(window, nested), At(-550, 1040));
+        Assert.Equal(window, At(-1400, 20));
+    }
+
+    [Fact]
+    public void ReviewHintWorksForAllFourDirections()
+    {
+        Assert.DoesNotContain("scroll down", ScrollHintText.For(ScrollHint.AlreadyCaptured));
     }
 
     [Fact]

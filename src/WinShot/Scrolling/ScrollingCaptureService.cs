@@ -241,6 +241,9 @@ public static class ScrollingCaptureService
         /// against featureless canvas rows every step.</summary>
         private int _reviewPos = -1;
         private int _horizontalReviewPos = -1;
+        // Resume Auto in the direction the user just chose, even when that
+        // step only revisited captured content. Recovery nudges do not count.
+        private bool _reviewBackward;
 
         private int _runningHeader;
         private int _runningFooter;
@@ -538,6 +541,8 @@ public static class ScrollingCaptureService
                     {
                         _state = Track.Reviewing;
                         _reviewPos = position - back.Offset;
+                        if (!auto) _reviewBackward = true;
+                        _healSteps = 0;
                         SetHint(ScrollHint.AlreadyCaptured);
                         var inset = _verticalLeftMatchInset > 0 || _verticalRightMatchInset > 0
                             ? FrameSignature.Build(frame, _verticalLeftMatchInset, _verticalRightMatchInset) : sig;
@@ -655,7 +660,7 @@ public static class ScrollingCaptureService
                     _lastFrame, frame, matchedOffset);
                 int candidateHeader = Math.Min(Math.Max(_runningHeader, refined.Leading), sig.Height / 3);
                 int candidateFooter = StabilizedFooter(
-                    Math.Max(refined.Trailing, refinedRegions.BottomOverlay), sig.Height / 3);
+                    StationaryViewportDetector.FooterExtent(refined.Trailing, refinedRegions.BottomOverlay), sig.Height / 3);
                 // A canvas re-lock or a few polluted early pairs can push the first verified
                 // offset past frame 1 (seen live: re-lock on frame 2 meant the sidebar never
                 // locked and kept hijacking the matcher). Allow the lock on any early frame;
@@ -837,14 +842,14 @@ public static class ScrollingCaptureService
         {
             keepGoing = true;
             FixedBands bands = FixedRegionDetector.DetectHorizontal(_lastFrame!, frame);
-            int dh = MeasureSeam(frame, true, bands.Leading, bands.Trailing).Offset;
-            if (dh <= 0 && MeasureSeam(frame, true, bands.Leading, bands.Trailing, backward: true).Offset <= 0)
+            var movement = HorizontalMovement(frame, bands.Leading, bands.Trailing);
+            if (movement.Offset == 0)
                 return false;
             _direction = ScrollDirection.Horizontal;
             _state = Track.Tracking;
             AdoptFirstHorizontalFrame(_lastFrame!);
             _stitch.Dispose();
-            keepGoing = ProcessHorizontal(frame);
+            keepGoing = ProcessHorizontal(frame, movement);
             return true;
         }
 
@@ -1199,6 +1204,7 @@ public static class ScrollingCaptureService
             _runningFooter = footer;
             _state = Track.Tracking;
             _reviewPos = -1;
+            _reviewBackward = false;
             _autoMisses = 0;
             if (_scrolledBeforeFrame)
             {
@@ -1293,6 +1299,7 @@ public static class ScrollingCaptureService
                 _reviewPos >= 0 ? ScrollMatcher.FindOffset(_prevMatchSig!, sig, header, footer) : 0;
             if (d > 0)
             {
+                _reviewBackward = false;
                 _reviewPos += d;
                 _healSteps = 0; // verified progress — never time out mid-traversal
                 if (!TryFinishReview(frame, sig, header, footer))
@@ -1322,8 +1329,14 @@ public static class ScrollingCaptureService
         {
             int frameRows = sig.Height - header - footer;
             int overhang = _reviewPos + header + frameRows - _canvas.Height;
-            if (overhang <= 0)
-                return false;
+            if (overhang < 0) return false;
+            if (overhang == 0)
+            {
+                _state = Track.Tracking;
+                _reviewPos = -1;
+                SetHint(ScrollHint.None);
+                return true;
+            }
             Log.Info($"Scroll: review reached the capture end (pos {_reviewPos}) — appending {overhang}px");
             AppendVertical(frame, sig, Math.Min(overhang, frameRows), header, footer);
             _reviewPos = -1;
@@ -1406,7 +1419,7 @@ public static class ScrollingCaptureService
         /// <summary>Horizontal capture mirrors the vertical recovery state machine: append
         /// aligned movement, re-lock anywhere in the captured canvas after a miss, and treat
         /// reverse movement as review rather than duplicating columns.</summary>
-        private bool ProcessHorizontal(SD.Bitmap frame)
+        private bool ProcessHorizontal(SD.Bitmap frame, SeamMatch? initial = null)
         {
             _framesSeen++;
             bool auto = _scrolledBeforeFrame;
@@ -1419,10 +1432,9 @@ public static class ScrollingCaptureService
             }
 
             bool identical = ImageStitcher.FramesIdentical(_lastFrame!, frame);
-            if (!identical) _match = MeasureSeam(frame, true, _runningLeftBand, _runningRightBand);
+            if (!identical) _match = initial ?? HorizontalMovement(frame, _runningLeftBand, _runningRightBand);
             if (identical || (_state == Track.Tracking && _match is { Offset: 0, Ambiguous: false } &&
-                ViewportContent.LocalChange(_lastFrame!, frame) &&
-                MeasureSeam(frame, true, _runningLeftBand, _runningRightBand, backward: true).Offset == 0))
+                ViewportContent.LocalChange(_lastFrame!, frame)))
             {
                 if (!auto || _state != Track.Tracking)
                     return true;
@@ -1447,10 +1459,12 @@ public static class ScrollingCaptureService
             _identicalStreak = 0;
 
             int offset = _match.Offset;
-            if (offset == 0 && _state != Track.Lost)
+            if (offset < 0)
             {
-                var back = MeasureSeam(frame, true, _runningLeftBand, _runningRightBand, backward: true);
-                if (back.Offset > 0)
+                var back = _match with { Offset = -offset };
+                _match = default;
+                offset = 0;
+                if (_state != Track.Lost)
                 {
                     int position = _state == Track.Reviewing ? _horizontalReviewPos :
                         _horizontalCanvas.Width + _runningRightBand - frame.Width;
@@ -1458,6 +1472,8 @@ public static class ScrollingCaptureService
                     {
                         _state = Track.Reviewing;
                         _horizontalReviewPos = position - back.Offset;
+                        if (!auto) _reviewBackward = true;
+                        _healSteps = 0;
                         SetHint(ScrollHint.AlreadyCaptured);
                         _lastFrame!.Dispose();
                         _lastFrame = frame;
@@ -1488,7 +1504,8 @@ public static class ScrollingCaptureService
                 right = Math.Min(Math.Max(_runningRightBand, refined.Trailing), frame.Width / 3);
                 if (left != _runningLeftBand || right != _runningRightBand)
                 {
-                    _match = MeasureSeam(frame, true, left, right);
+                    _match = HorizontalMovement(frame, left, right);
+                    if (_match.Offset < 0) return UncertainJoin();
                     offset = _match.Offset;
                     if (_match.Ambiguous) return UncertainJoin();
                 }
@@ -1559,6 +1576,7 @@ public static class ScrollingCaptureService
             _stitchedFrames++;
             _state = Track.Tracking;
             _horizontalReviewPos = -1;
+            _reviewBackward = false;
             _autoMisses = 0;
             if (_scrolledBeforeFrame)
             {
@@ -1601,6 +1619,7 @@ public static class ScrollingCaptureService
             int offset = _match.Offset;
             if (offset > 0 && _horizontalReviewPos >= 0)
             {
+                _reviewBackward = false;
                 _horizontalReviewPos += offset;
                 _healSteps = 0;
                 if (!TryFinishHorizontalReview(frame, columns, left, right))
@@ -1666,7 +1685,6 @@ public static class ScrollingCaptureService
                 _firstFrameKeep?.RotateFlip(Flip);
                 (_runningHeader, _runningFooter) = (_runningFooter, _runningHeader);
                 int count = image.Height - _runningFooter;
-                _stitch.Retract(_stitch.Height);
                 _canvas.Retract(_canvas.Height);
                 _strip?.Clear();
                 _stitch.Append(image, 0, count);
@@ -1685,6 +1703,17 @@ public static class ScrollingCaptureService
             return backward
                 ? ScrollConsensus.Measure(frame, _lastFrame!, horizontal, leading, trailing, _consensus)
                 : ScrollConsensus.Measure(_lastFrame!, frame, horizontal, leading, trailing, _consensus);
+        }
+
+        private SeamMatch HorizontalMovement(SD.Bitmap frame, int left, int right)
+        {
+            var forward = MeasureSeam(frame, true, left, right);
+            if (forward.Offset > 0) return forward;
+            var back = MeasureSeam(frame, true, left, right, backward: true);
+            if (back.Offset > 0) return back with { Offset = -back.Offset };
+            if (forward.Ambiguous || back.Ambiguous) return forward;
+            int offset = ScrollMatcher.FindHorizontalOffset(_lastFrame!, frame, left, right);
+            return new SeamMatch(offset, 0, 0, false);
         }
 
         private void RecalibrateHorizontal(int measuredOffset)
@@ -1765,17 +1794,17 @@ public static class ScrollingCaptureService
                 }
                 else
                 {
-                    // Auto-heal: the automated version of "scroll back up to re-sync".
-                    // Lost → nudge UP toward captured content until the canvas re-locks;
-                    // Reviewing (inside captured content) → nudge DOWN toward the end.
+                    // When lost, back up one notch. While reviewing, continue
+                    // toward the edge selected by the last manual movement.
                     if (++_healSteps > 12)
                     {
                         Log.Info($"Scroll: auto-recovery gave up after {_healSteps} nudges (state={_state}) at {_stitch.Height}px");
                         _status($"Stopped — couldn't re-sync with the page — {_stitch.Height}px");
                         return false;
                     }
-                    Log.Info($"Scroll: auto-heal nudge {(_state == Track.Lost ? "up" : "down")} ({_healSteps}/12)");
-                    SendScrollStep(up: _state == Track.Lost, singleNotch: true);
+                    bool backward = _state == Track.Lost || _reviewBackward;
+                    Log.Info($"Scroll: auto-heal nudge backward={backward} ({_healSteps}/12)");
+                    SendScrollStep(up: backward, singleNotch: true);
                 }
                 _scrolledBeforeFrame = true;
                 return true;
@@ -1922,6 +1951,7 @@ public static class ScrollingCaptureService
 
         private static void SendWheelInput(int delta, bool horizontal)
         {
+            var wheel = WheelPacket(delta, horizontal);
             var input = new INPUT
             {
                 type = InputMouse,
@@ -1929,8 +1959,8 @@ public static class ScrollingCaptureService
                 {
                     mi = new MOUSEINPUT
                     {
-                        mouseData = unchecked((uint)delta),
-                        dwFlags = horizontal ? MouseEventFHWheel : MouseEventFWheel,
+                        mouseData = wheel.Data,
+                        dwFlags = wheel.Flags,
                     },
                 },
             };
@@ -1969,82 +1999,73 @@ public static class ScrollingCaptureService
         }
     }
 
-    private sealed class StitchBuffer : IDisposable
+    // Growing a single bitmap copies the entire capture during a flick.
+    // Keep independent blocks and flatten only at finish or reversal.
+    private sealed class StitchBuffer(int width, int maxHeight) : IDisposable
     {
-        private SD.Bitmap? _buffer;
-        private readonly int _width;
-        private readonly int _maxHeight;
-
+        private readonly List<SD.Bitmap> _blocks = new();
+        private readonly int _blockRows = Math.Clamp(2 * 1024 * 1024 / width, 1, 1024);
         public int Height { get; private set; }
-
-        public StitchBuffer(int width, int maxHeight)
-        {
-            _width = width;
-            _maxHeight = maxHeight;
-        }
 
         public void Append(SD.Bitmap frame, int srcY, int rows, int heal = 0)
         {
+            rows = Math.Min(rows, maxHeight - Height);
             if (rows <= 0) return;
-            EnsureCapacity(Height + rows);
-            // The overlap repair and new rows form one contiguous blit.
-            ImageStitcher.CopyRowsInto(frame, srcY - heal, rows + heal, _buffer!, Height - heal);
+            Write(frame, srcY - heal, rows + heal, Height - heal);
             Height += rows;
         }
 
-        /// <summary>Drops the bottom rows (a newly detected sticky footer that was appended
-        /// as body before it could be detected). The buffer rows are simply overwritten later.</summary>
         public void Retract(int rows) => Height = Math.Max(0, Height - rows);
 
-        /// <summary>Overwrites already-appended rows [destY, destY+rows) with frame rows
-        /// [srcY, srcY+rows) — heals floating bottom chrome stamped by earlier appends.</summary>
         public void Overwrite(SD.Bitmap frame, int srcY, int rows, int destY)
         {
-            if (rows <= 0 || _buffer is null || destY < 0 || destY + rows > Height)
-                return;
-            ImageStitcher.CopyRowsInto(frame, srcY, rows, _buffer, destY);
+            if (rows <= 0 || destY < 0 || destY + rows > Height) return;
+            Write(frame, srcY, rows, destY);
         }
 
-        /// <summary>Returns the stitched image trimmed to its used rows (ownership transfers)
-        /// or null when nothing was appended.</summary>
+        private void Write(SD.Bitmap frame, int srcY, int rows, int destY)
+        {
+            while (rows > 0)
+            {
+                int index = destY / _blockRows;
+                int localY = destY % _blockRows;
+                if (index == _blocks.Count)
+                {
+                    int capacity = Math.Min(_blockRows, maxHeight - index * _blockRows);
+                    _blocks.Add(new SD.Bitmap(width, capacity, System.Drawing.Imaging.PixelFormat.Format32bppArgb));
+                }
+                int count = Math.Min(rows, _blocks[index].Height - localY);
+                ImageStitcher.CopyRowsInto(frame, srcY, count, _blocks[index], localY);
+                destY += count;
+                srcY += count;
+                rows -= count;
+            }
+        }
+
         public SD.Bitmap? Take()
         {
-            if (_buffer is null || Height == 0)
-                return null;
-            if (_buffer.Height == Height)
+            if (Height == 0) return null;
+            if (_blocks.Count == 1 && _blocks[0].Height == Height)
             {
-                var exact = _buffer;
-                _buffer = null;
+                var exact = _blocks[0];
+                _blocks.Clear();
+                Height = 0;
                 return exact;
             }
-            var trimmed = CreateBuffer(_width, Height, dest =>
-                ImageStitcher.CopyRowsInto(_buffer, 0, Height, dest, 0));
-            _buffer.Dispose();
-            _buffer = null;
-            return trimmed;
+            var image = CreateBuffer(width, Height, dest =>
+            {
+                for (int y = 0; y < Height; y += _blockRows)
+                    ImageStitcher.CopyRowsInto(_blocks[y / _blockRows], 0, Math.Min(_blockRows, Height - y), dest, y);
+            });
+            Dispose();
+            return image;
         }
 
         public void Dispose()
         {
-            _buffer?.Dispose();
-            _buffer = null;
-        }
-
-        private void EnsureCapacity(int rows)
-        {
-            if (_buffer is not null && rows <= _buffer.Height)
-                return;
-            int current = _buffer?.Height ?? Math.Min(2048, _maxHeight);
-            int cap = Math.Min(_maxHeight, Math.Max(rows, checked(current * 2)));
-            var grown = CreateBuffer(_width, cap, grown =>
-            {
-                if (_buffer is not null)
-                {
-                    ImageStitcher.CopyRowsInto(_buffer, 0, Height, grown, 0);
-                }
-            });
-            _buffer?.Dispose();
-            _buffer = grown;
+            foreach (var block in _blocks) block.Dispose();
+            _blocks.Clear();
+            Height = 0;
         }
     }
 
@@ -2371,6 +2392,9 @@ public static class ScrollingCaptureService
     private const ushort VkPrior = 0x21; // PageUp
     private const uint InputMouse = 0;
     private const uint InputKeyboard = 1;
+    internal static (uint Flags, uint Data) WheelPacket(int delta, bool horizontal) =>
+        (horizontal ? MouseEventFHWheel : MouseEventFWheel, unchecked((uint)delta));
+
     private const uint MouseEventFWheel = 0x0800;
     private const uint MouseEventFHWheel = 0x1000;
     private const uint KeyEventFKeyUp = 0x0002;

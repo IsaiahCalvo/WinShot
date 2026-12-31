@@ -61,7 +61,7 @@ internal static class FixedRegionDetector
         int allowedGap = Math.Clamp(maximum / 20, 2, 8);
         int samples = (cross + SampleStep - 1) / SampleStep;
         int edgeThreshold = Math.Max(1, samples / 100);
-        int lastAccepted = 0, gap = 0, evidence = 0;
+        int lastAccepted = 0, gap = 0, evidence = 0, pinned = 0;
         double priorMean = 0;
         bool priorNeedsBorder = false;
         int prevAxis = horizontal ? 4 : prev.Stride;
@@ -102,6 +102,11 @@ internal static class FixedRegionDetector
             priorMean = mean;
             priorNeedsBorder = false;
 
+            // An untextured toolbar has only one border. Accept it only
+            // when every line from the edge stays put and the corresponding
+            // shifted content is different across almost the entire line.
+            if (distance == pinned && hasShift && same == samples && moved * 10 <= samples)
+                pinned++;
             double ratio = same / (double)samples;
             // A broad fixed band can be partially covered by an animated
             // side rail. Only relax the threshold with strong shift evidence.
@@ -122,7 +127,8 @@ internal static class FixedRegionDetector
             }
             else if (++gap > allowedGap) break;
         }
-        return lastAccepted >= MinimumBand && evidence >= 2 ? lastAccepted : 0;
+        bool solid = pinned == lastAccepted && pinned < offset && evidence > 0;
+        return lastAccepted >= MinimumBand && (evidence >= 2 || solid) ? lastAccepted : 0;
     }
 
     private static unsafe bool Similar(byte* a, byte* b) =>

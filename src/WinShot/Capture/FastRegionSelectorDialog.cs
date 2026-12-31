@@ -90,6 +90,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
     /// scrollable pane (scrolling captures).</summary>
     private bool _elementGranularity;
     private SD.Rectangle? _hoverPane;
+    private readonly Dictionary<IntPtr, SD.Rectangle[]> _scrollPanes = new();
     private readonly RectangleTween _hoverTween = new();
     /// <summary>Per-edge slack below which a re-detection counts as the same rect.</summary>
     private const int WobbleTolerancePx = 8;
@@ -995,6 +996,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         _appNames.Clear();
         BeginHoverWash(arriving: false, wasHovering: false);
         _paneHover = false;
+        _scrollPanes.Clear();
         _elementGranularity = false;
         _hoverPane = null;
         _hoverTween.Stop();
@@ -1309,7 +1311,7 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
                     if (!IsDisposed && _completion == session && !_sessionEnded)
                     {
                         _windows = windows;
-                        if (_mode == SelectorMode.Window)
+                        if (_mode == SelectorMode.Window || (_paneHover && !_elementGranularity))
                             HandleMouseMove();
                     }
                 }));
@@ -3573,14 +3575,27 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
         return new WindowInfo(IntPtr.Zero, "Display", bounds);
     }
 
-    /// <summary>
-    /// Hover resolution is the FIRST rect in the snap list containing the cursor,
-    /// nothing else. The list is EnumWindows + EnumChildWindows + client rects, deepest-first
-    /// in z-order, built once before the overlay opened — so the answer is instant, identical
-    /// on every pass, and never revised after the fact. Where an app draws its whole UI into
-    /// one HWND (Chromium, Electron, WPF) the answer is the window, same as every other
-    /// HWND-level selector — and the confidence of never being second-guessed is the feature.
-    /// </summary>
+    private async Task LoadScrollPanesAsync(IntPtr root)
+    {
+        var session = _completion;
+        var panes = await Task.Run(() => Scrolling.ScrollPaneDetector.ScrollPanes(root)).ConfigureAwait(false);
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                if (IsDisposed || _sessionEnded || session != _completion) return;
+                _scrollPanes[root] = panes;
+                if (panes.Length > 0 && !_dragging && _pendingScreen is null &&
+                    ResolveWindow(_currentScreen)?.Handle == root)
+                    HandleMouseMove();
+            }));
+        }
+        catch (InvalidOperationException) { } // The overlay closed during lookup.
+    }
+
+    // Ordinary captures use the frozen HWND list. Scrolling captures also
+    // offer verified scrollable children behind the overlay.
     private void UpdateHoverElement(SD.Point point)
     {
         // A wheel-chosen rung is an explicit decision: keep it while the cursor stays inside.
@@ -3590,17 +3605,13 @@ public sealed partial class FastRegionSelectorDialog : WF.Form
 
         SD.Rectangle? snap = SnapRectAt(point);
 
-        if (!_elementGranularity && snap is null)
+        if (!_elementGranularity && _paneHover && ResolveWindow(point) is WindowInfo win)
         {
-            // Scrolling-capture flow: fall back to the scrollable pane / window under the
-            // cursor (pre-existing behavior, unrelated to element snapping).
-            WindowInfo? win = ResolveWindow(point);
-            if (win is not null)
-            {
-                var pane = WinShot.Scrolling.ScrollPaneDetector.QuickPaneRect(win.Handle, point);
-                snap = pane is SD.Rectangle child && child.Contains(point)
-                    ? SD.Rectangle.Intersect(child, win.Bounds) : win.Bounds;
-            }
+            if (_scrollPanes.TryAdd(win.Handle, []))
+                _ = LoadScrollPanesAsync(win.Handle);
+            snap = Scrolling.ScrollPaneDetector.HoverPane(_scrollPanes[win.Handle], point, win.Bounds, snap);
+            snap ??= Scrolling.ScrollPaneDetector.QuickPaneRect(win.Handle, point) is SD.Rectangle child
+                ? SD.Rectangle.Intersect(child, win.Bounds) : win.Bounds;
         }
 
         if (snap is SD.Rectangle chosen)

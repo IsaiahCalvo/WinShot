@@ -192,6 +192,45 @@ void CheckScroll(PCWSTR name, std::initializer_list<int32_t> shifts,
     CheckRaster(output.View(), expected.View());
 }
 
+void CheckScrollControls() {
+    for (auto way : {ScrollWay::Down, ScrollWay::Up, ScrollWay::Right, ScrollWay::Left}) {
+        const bool horizontal = Sideways(way);
+        const bool reverse = way == ScrollWay::Up || way == ScrollWay::Left;
+        if (ScrollDelta(way, 2) != (horizontal != reverse ? 240 : -240)) Check(E_FAIL);
+        constexpr unsigned side = 160, travel = 96;
+        const unsigned width = horizontal ? side + travel : side;
+        const unsigned height = horizontal ? side : side + travel;
+        Image page{width, height, std::vector<uint8_t>(width * height * 4)};
+        uint32_t seed = 12345;
+        for (auto& byte : page.pixels) {
+            seed = seed * 1664525u + 1013904223u;
+            byte = static_cast<uint8_t>(seed >> 24);
+        }
+        const auto frame = [&](unsigned position) {
+            Image part{side, side, std::vector<uint8_t>(side * side * 4)};
+            for (unsigned y = 0; y < side; ++y) {
+                const auto start = horizontal ? y * width + position : (y + position) * width;
+                memcpy(part.pixels.data() + y * side * 4, page.pixels.data() + start * 4, side * 4);
+            }
+            return part;
+        };
+        for (bool automatic : {false, true}) {
+            int last = travel / 2;
+            ScrollSession session(frame(last));
+            for (int step : {0, 32, 64, 96}) {
+                const int at = reverse ? step : 96 - step;
+                int32_t offset{};
+                if (session.Feed(CoreImage(frame(at)), automatic ? way : ScrollWay::Down, automatic, offset) != WINSHOT_OK ||
+                    offset != at - last || !session.Locked() || session.Horizontal() != horizontal) Check(E_FAIL);
+                last = at;
+            }
+            FixtureRaster output;
+            if (session.Finish(false, &output.value) != WINSHOT_OK) Check(E_FAIL);
+            CheckRaster(output.View(), CoreImage(page));
+        }
+    }
+}
+
 void CheckQr() {
     for (const auto name : {L"qr-000.png", L"qr-090.png", L"qr-180.png", L"qr-270.png", L"blank.png"}) {
         FixtureRaster image;
@@ -745,6 +784,7 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"CLR-006", [] { CheckColorRow(3); }},
         {"CLR-007", TestDisplayP3},
         {"REC-003", CheckAspects},
+        {"scroll_controls_four_directions", CheckScrollControls},
         {"SCR-001", [] { CheckScroll(L"vertical", {29, 29, 26}); }},
         {"SCR-002", [] { CheckScroll(L"upward", {-27, -30, -27}); }},
         {"SCR-003", [] { CheckScroll(L"horizontal", {32, 35, 28}, WINSHOT_HORIZONTAL); }},

@@ -66,7 +66,7 @@ public static class ScrollPaneDetector
                 return uia;
 
             // Coarse Chromium fallback: the render widget HWND bounds the whole web area.
-            if (renderWidget != IntPtr.Zero && GetWindowRect(renderWidget, out Rect wr))
+            if (renderWidget != IntPtr.Zero && IsWindowVisible(renderWidget) && GetWindowRect(renderWidget, out Rect wr))
             {
                 var rect = SD.Rectangle.FromLTRB(wr.Left, wr.Top, wr.Right, wr.Bottom);
                 if (rect.Contains(screenPx))
@@ -97,7 +97,7 @@ public static class ScrollPaneDetector
             if (Win32ScrollablePane(root, screenPx) is SD.Rectangle exact)
                 return exact;
             IntPtr widget = FindWindowEx(root, IntPtr.Zero, "Chrome_RenderWidgetHostHWND", null);
-            if (widget != IntPtr.Zero && GetWindowRect(widget, out Rect wr))
+            if (widget != IntPtr.Zero && IsWindowVisible(widget) && GetWindowRect(widget, out Rect wr))
             {
                 var rect = SD.Rectangle.FromLTRB(wr.Left, wr.Top, wr.Right, wr.Bottom);
                 if (rect.Contains(screenPx))
@@ -109,6 +109,78 @@ public static class ScrollPaneDetector
         {
             return null;
         }
+    }
+
+    internal static SD.Rectangle? HoverPane(IEnumerable<SD.Rectangle> targets, SD.Point point,
+        SD.Rectangle window, SD.Rectangle? fallback)
+    {
+        // Targets are ordered by area with document fallbacks last. Clip
+        // partially visible children before offering a capture rectangle.
+        foreach (var target in targets)
+        {
+            if (!target.Contains(point)) continue;
+            var pane = SD.Rectangle.Intersect(target, window);
+            if (pane.Width >= 80 && pane.Height >= 80 && pane.Contains(point)) return pane;
+        }
+        return fallback;
+    }
+
+    // The selector covers the desktop, so ElementFromPoint would inspect
+    // the overlay. Query the underlying window once, off the input thread.
+    internal static SD.Rectangle[] ScrollPanes(IntPtr root)
+    {
+        if (root == IntPtr.Zero) return [];
+        try
+        {
+            bool chromium = IsChromiumFamily(root, out var widget);
+            if (chromium && widget != IntPtr.Zero) WakeChromiumAccessibility(widget);
+            var filter = new OrCondition(
+                new PropertyCondition(AutomationElement.IsScrollPatternAvailableProperty, true),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
+            var cache = new CacheRequest();
+            cache.Add(AutomationElement.BoundingRectangleProperty);
+            cache.Add(AutomationElement.ControlTypeProperty);
+            cache.Add(AutomationElement.IsOffscreenProperty);
+            cache.Add(ScrollPattern.VerticallyScrollableProperty);
+            cache.Add(ScrollPattern.HorizontallyScrollableProperty);
+            var panes = new List<SD.Rectangle>();
+            var documents = new List<SD.Rectangle>();
+            foreach (int delay in chromium ? new[] { 0, 150, 300 } : new[] { 0 })
+            {
+                if (delay != 0) Thread.Sleep(delay);
+                // Chromium can replace the provider during the first query.
+                // Reacquire the root and try the raw tree for proxy documents.
+                AutomationElementCollection matches;
+                try
+                {
+                    if (delay != 0) cache.TreeFilter = Automation.RawViewCondition;
+                    using var active = cache.Activate();
+                    matches = AutomationElement.FromHandle(root).FindAll(TreeScope.Descendants, filter);
+                }
+                catch (Exception ex) when (ex is COMException or ElementNotAvailableException)
+                {
+                    continue;
+                }
+                foreach (AutomationElement element in matches)
+                {
+                    var info = element.Cached;
+                    var r = info.BoundingRectangle;
+                    if (info.IsOffscreen || r.IsEmpty || r.Width < 80 || r.Height < 80) continue;
+                    var rect = SD.Rectangle.FromLTRB((int)r.Left, (int)r.Top, (int)r.Right, (int)r.Bottom);
+                    if (element.GetCachedPropertyValue(ScrollPattern.VerticallyScrollableProperty, true) is true ||
+                        element.GetCachedPropertyValue(ScrollPattern.HorizontallyScrollableProperty, true) is true)
+                        panes.Add(rect);
+                    else if (chromium && info.ControlType == ControlType.Document)
+                        documents.Add(rect);
+                }
+                if (panes.Count > 0) break;
+            }
+            // A web document is only a fallback. It must never hide a real
+            // scrollable child. The post-selection wheel probe checks motion.
+            return panes.OrderBy(r => (long)r.Width * r.Height)
+                .Concat(documents.OrderBy(r => (long)r.Width * r.Height)).Distinct().ToArray();
+        }
+        catch (Exception) { return []; } // Provider disappeared. Keep the HWND targets.
     }
 
     /// <summary>
@@ -372,6 +444,9 @@ public static class ScrollPaneDetector
 
     [DllImport("user32.dll")]
     private static extern IntPtr WindowFromPoint(Point32 point);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
