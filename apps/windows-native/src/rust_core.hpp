@@ -72,6 +72,9 @@ public:
         }
         return result;
     }
+    int Preview(winshot_raster* image) const {
+        return winshot_scroll_preview(value, 408, image);
+    }
     int Finish(bool partial, winshot_raster* image) {
         const auto finish = partial ? winshot_scroll_finish_partial : winshot_scroll_finish;
         const auto result=finish(std::exchange(value, nullptr), image);

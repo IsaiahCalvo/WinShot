@@ -43,7 +43,22 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
         using var session = new RustScrollSession();
         Assert.Equal(0, session.Track(first));
         Assert.Equal(0, session.Track(blink));
+        using var idle = session.Preview();
+        Assert.NotNull(idle);
         Assert.Equal(96, session.Track(last));
+        using var preview = session.Preview();
+        Assert.NotNull(preview);
+        Assert.Equal(408, preview.Width);
+        Assert.True(preview.Height > idle.Height);
+        // Retain both bitmaps after Rust has freed and reused its buffers.
+        for (int i = 0; i < 8; i++) session.Preview()?.Dispose();
+        foreach (var (thumb, source) in new[] { (idle, first), (preview, page) })
+        {
+            for (int y = 0; y < thumb.Height; y += 7)
+            for (int x = 0; x < thumb.Width; x += 9)
+                Assert.Equal(source.GetPixel((2 * x + 1) * source.Width / (2 * thumb.Width),
+                    (2 * y + 1) * source.Height / (2 * thumb.Height)), thumb.GetPixel(x, y));
+        }
         using var output = new SD.Bitmap(page.Width, page.Height, PixelFormat.Format32bppArgb);
         Assert.True(session.FinishInto(output));
         Assert.False(session.FinishInto(output));

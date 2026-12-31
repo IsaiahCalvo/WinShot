@@ -1232,7 +1232,30 @@ bool WriteFileAtomically(const wchar_t* path, const std::uint8_t* data, size_t s
 struct ScrollWindow {
     HWND window{};
     unsigned command{};
-    ~ScrollWindow() { if (window) DestroyWindow(window); }
+    winshot_raster preview{};
+    void Refresh(const ScrollSession& session) {
+        winshot_raster next{};
+        if (session.Preview(&next)!=WINSHOT_OK) return;
+        winshot_buffer_free(preview.buffer);
+        preview=next;
+        InvalidateRect(GetDlgItem(window,12),nullptr,FALSE);
+    }
+    void Draw(const DRAWITEMSTRUCT& item) const {
+        const auto& r=item.rcItem;
+        FillRect(item.hDC,&r,GetSysColorBrush(COLOR_WINDOW));
+        if (!preview.buffer.data) return;
+        const double scale=std::min(double(Width(r))/preview.width,double(Height(r))/preview.height);
+        const int w=std::max(1,int(preview.width*scale)), h=std::max(1,int(preview.height*scale));
+        const BITMAPINFO info{{sizeof(BITMAPINFOHEADER),LONG(preview.width),-LONG(preview.height),1,32,BI_RGB}};
+        SetStretchBltMode(item.hDC,HALFTONE);
+        SetBrushOrgEx(item.hDC,0,0,nullptr);
+        StretchDIBits(item.hDC,(Width(r)-w)/2,(Height(r)-h)/2,w,h,0,0,
+            preview.width,preview.height,preview.buffer.data,&info,DIB_RGB_COLORS,SRCCOPY);
+    }
+    ~ScrollWindow() {
+        if (window) DestroyWindow(window);
+        winshot_buffer_free(preview.buffer);
+    }
 };
 struct ScrollTarget {
     RECT area;
@@ -1271,6 +1294,10 @@ LRESULT CALLBACK ScrollProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
     auto state = reinterpret_cast<ScrollWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (state && message==WM_DRAWITEM && wp==12) {
+        state->Draw(*reinterpret_cast<const DRAWITEMSTRUCT*>(lp));
+        return TRUE;
+    }
     if (state && (message == WM_COMMAND || message == WM_CLOSE || message == WM_TIMER)) {
         state->command = message == WM_CLOSE ? 3 : message == WM_TIMER ? 5 : LOWORD(wp);
         return 0;
@@ -1837,7 +1864,7 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
     MONITORINFO monitor{sizeof(monitor)};
     if (!GetMonitorInfoW(MonitorFromRect(&area,MONITOR_DEFAULTTONEAREST),&monitor)) Check(E_FAIL);
     const auto work=monitor.rcWork;
-    constexpr int width=434,height=182;
+    constexpr int width=584,height=182;
     const auto x=std::max(work.left,std::min(area.left,work.right-width));
     const auto y=area.bottom+height+8<=work.bottom ? area.bottom+8 : std::max(work.top,area.top-height-8);
     state.window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, name, L"Scrolling capture", WS_POPUP | WS_CAPTION | WS_SYSMENU,
@@ -1856,6 +1883,8 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
     Control(state.window,L"BUTTON",L"Add frame",BS_PUSHBUTTON,110,95,94,30,1);
     const auto stop=Control(state.window,L"BUTTON",L"Finish",BS_PUSHBUTTON,212,95,106,30,2);
     Control(state.window,L"BUTTON",L"Cancel",BS_PUSHBUTTON,326,95,82,30,3);
+    Control(state.window,L"STATIC",L"Scrolling capture preview",SS_OWNERDRAW,420,8,140,120,12);
+    state.Refresh(stitcher);
     ShowWindow(state.window, SW_SHOWNOACTIVATE);
     unsigned added=1,still=0,covered=0;
     int step=1;
@@ -1957,6 +1986,7 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
                 break;
             }
             if (offset) {
+                state.Refresh(stitcher);
                 ++added;
                 still=0;
                 partial=false;

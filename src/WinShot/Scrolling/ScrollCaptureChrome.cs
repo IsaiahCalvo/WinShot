@@ -894,6 +894,34 @@ public sealed class ScrollPreviewPanel : WF.Form
         CaptureExclusion.SetLayeredAlpha(Handle, alpha);
     }
 
+    // At most one frame waits for the UI. Closing the window can discard a
+    // pending BeginInvoke, so disposal also takes ownership of that frame.
+    private SD.Bitmap? _pending;
+
+    internal void QueueImage(SD.Bitmap image)
+    {
+        var replaced = Interlocked.Exchange(ref _pending, image);
+        if (replaced is not null)
+        {
+            replaced.Dispose();
+            return;
+        }
+        try
+        {
+            if (IsHandleCreated && !IsDisposed && !Disposing)
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    if (Interlocked.Exchange(ref _pending, null) is { } latest)
+                        SetImage(latest);
+                }));
+                return;
+            }
+        }
+        catch (InvalidOperationException) { /* Handle closed during dispatch. */ }
+        Interlocked.Exchange(ref _pending, null)?.Dispose();
+    }
+
     /// <summary>Takes ownership of <paramref name="image"/> (disposes the previous one).</summary>
     public void SetImage(SD.Bitmap image, string? caption = null)
     {
@@ -950,6 +978,7 @@ public sealed class ScrollPreviewPanel : WF.Form
         {
             _fade?.Dispose();
             _fade = null;
+            Interlocked.Exchange(ref _pending, null)?.Dispose();
             _pic.Image?.Dispose();
             _pic.Image = null;
         }

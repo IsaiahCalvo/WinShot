@@ -1,5 +1,6 @@
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using WinShot.Core;
 using SD = System.Drawing;
 
 namespace WinShot.Scrolling;
@@ -10,6 +11,8 @@ internal sealed class RustScrollSession : IDisposable
 {
     private const string Library = "winshot_ffi.dll";
     private nint _handle;
+    private bool _previewUnavailable;
+    public bool PendingRetry { get; private set; }
     private SD.Bitmap? _beforeRefresh;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -23,6 +26,8 @@ internal sealed class RustScrollSession : IDisposable
     private static extern int winshot_scroll_begin(Frame frame, int axis, nuint budget, out nint handle);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     private static extern int winshot_scroll_feed(nint handle, Frame frame, out int offset);
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int winshot_scroll_preview(nint handle, uint maxCross, out Raster raster);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     private static extern int winshot_scroll_finish(nint handle, out Raster raster);
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
@@ -43,7 +48,9 @@ internal sealed class RustScrollSession : IDisposable
                 (uint)bounds.Height, stride);
             if (_handle == 0)
                 return winshot_scroll_begin(frame, horizontal ? 1 : 0, 128u << 20, out _handle) == 0 ? 0 : null;
-            if (winshot_scroll_feed(_handle, frame, out int delta) != 0) return null;
+            int status = winshot_scroll_feed(_handle, frame, out int delta);
+            PendingRetry = status == 5; // WINSHOT_AMBIGUOUS keeps the previous anchor.
+            if (status != 0) return null;
             // A revisit also changes the source viewport, even if it adds
             // no rows to the managed preview.
             if (delta != 0) ClearRefresh();
@@ -51,9 +58,44 @@ internal sealed class RustScrollSession : IDisposable
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
+            Log.Error("Scroll: cannot load the Rust matcher", ex);
             return null;
         }
         finally { image.UnlockBits(bits); }
+    }
+
+    public SD.Bitmap? Preview()
+    {
+        if (_handle == 0 || _previewUnavailable) return null;
+        Raster raster;
+        try
+        {
+            if (winshot_scroll_preview(_handle, 408, out raster) != 0) return null;
+        }
+        catch (EntryPointNotFoundException ex)
+        {
+            _previewUnavailable = true;
+            Log.Error("Scroll: installed Rust library lacks live preview", ex);
+            return null;
+        }
+        try
+        {
+            // GDI+ can share Clone's backing store. Copy into owned pixels
+            // before handing the bitmap across threads and freeing the raster.
+            var image = new SD.Bitmap(checked((int)raster.Width), checked((int)raster.Height),
+                PixelFormat.Format32bppArgb);
+            try
+            {
+                CopyRaster(raster, image, null, false);
+                return image;
+            }
+            catch
+            {
+                image.Dispose();
+                throw;
+            }
+        }
+        finally { winshot_buffer_free(raster.Pixels); }
     }
 
     // The managed poller can see a late image after the last scroll.
@@ -93,7 +135,7 @@ internal sealed class RustScrollSession : IDisposable
         finally { before.UnlockBits(a); }
     }
 
-    public unsafe bool FinishInto(SD.Bitmap output, SD.Bitmap? endpoint = null, bool horizontal = false)
+    public bool FinishInto(SD.Bitmap output, SD.Bitmap? endpoint = null, bool horizontal = false)
     {
         if (_handle == 0 || winshot_scroll_finish(Interlocked.Exchange(ref _handle, 0), out var result) != 0)
             return false;
@@ -102,20 +144,25 @@ internal sealed class RustScrollSession : IDisposable
             if (result.Width != output.Width || result.Height != output.Height ||
                 result.Stride != result.Width * 4 || result.Pixels.Length != result.Stride * result.Height)
                 return false;
-            var bounds = new SD.Rectangle(SD.Point.Empty, output.Size);
-            var bits = output.LockBits(bounds, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-            try
-            {
-                for (int y = 0; y < bounds.Height; y++)
-                    System.Buffer.MemoryCopy((byte*)result.Pixels.Data + y * (long)result.Stride,
-                        (byte*)bits.Scan0 + y * bits.Stride, bounds.Width * 4, bounds.Width * 4);
-                if (_beforeRefresh != null && endpoint != null)
-                    Refresh(bits, _beforeRefresh, endpoint, horizontal);
-            }
-            finally { output.UnlockBits(bits); }
+            CopyRaster(result, output, endpoint, horizontal);
             return true;
         }
         finally { winshot_buffer_free(result.Pixels); }
+    }
+
+    private unsafe void CopyRaster(Raster result, SD.Bitmap output, SD.Bitmap? endpoint, bool horizontal)
+    {
+        var bounds = new SD.Rectangle(SD.Point.Empty, output.Size);
+        var bits = output.LockBits(bounds, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            for (int y = 0; y < bounds.Height; y++)
+                System.Buffer.MemoryCopy((byte*)result.Pixels.Data + y * (long)result.Stride,
+                    (byte*)bits.Scan0 + y * bits.Stride, bounds.Width * 4, bounds.Width * 4);
+            if (_beforeRefresh != null && endpoint != null)
+                Refresh(bits, _beforeRefresh, endpoint, horizontal);
+        }
+        finally { output.UnlockBits(bits); }
     }
 
     public void Dispose()

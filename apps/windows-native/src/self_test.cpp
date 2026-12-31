@@ -223,6 +223,9 @@ void CheckScrollControls() {
                 int32_t offset{};
                 if (session.Feed(CoreImage(frame(at)), automatic ? way : ScrollWay::Down, automatic, offset) != WINSHOT_OK ||
                     offset != at - last || !session.Locked() || session.Horizontal() != horizontal) Check(E_FAIL);
+                FixtureRaster preview;
+                if (session.Preview(&preview.value)!=WINSHOT_OK || !preview.value.buffer.data ||
+                    (horizontal ? preview.value.height : preview.value.width)!=side) Check(E_FAIL);
                 last = at;
             }
             FixtureRaster output;

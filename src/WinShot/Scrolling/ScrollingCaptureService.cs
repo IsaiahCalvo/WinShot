@@ -58,8 +58,8 @@ internal static class ScrollingCaptureLimits
 /// (or one wide image for <see cref="ScrollDirection.Horizontal"/>). The user scrolls the
 /// content themselves; when <paramref name="autoScroll"/> reads true the service also injects
 /// wheel input (only while the cursor is inside the region, mirroring CleanShot's Auto-Scroll).
-/// Rust tracks displacement and renders the final image. The managed matcher supplies
-/// independent seam confidence, incremental previews and a recovery canvas.
+/// Rust tracks displacement and renders both preview and export. The managed matcher supplies
+/// independent seam confidence and a recovery canvas.
 /// When alignment is lost, the frame is re-located against the WHOLE stitched canvas — so
 /// scrolling back up re-syncs the capture instead of silently dropping the span, and scrolling
 /// over already-captured content never duplicates rows. Sticky footers are detected and
@@ -222,22 +222,32 @@ public static class ScrollingCaptureService
 
         private ScrollDirection? _direction;
         private readonly StitchBuffer _stitch;
-        // Keep the managed canvas for incremental previews and recovery.
-        // Never export a native session that missed an accepted frame.
         private RustScrollSession? _rust = new();
+        private bool _previewLogged;
+        private bool _previewPending;
 
-
-        private void UseManagedCanvas()
+        private void UseManagedCanvas(string reason)
         {
-            _rust?.Dispose();
+            if (_rust is null) return;
+            Log.Info($"Scroll: using managed recovery canvas ({reason})");
+            _rust.Dispose();
             _rust = null;
         }
 
+        // Keep Rust in physical screen coordinates even when the managed
+        // stitcher changes direction. Its rails stay anchored to the top.
+        private int? TrackNative(SD.Bitmap frame, bool horizontal)
+        {
+            if (_rust is null) return null;
+            int? delta = _rust.Track(frame, horizontal);
+            if (delta is null && !_rust.PendingRetry)
+                UseManagedCanvas("native input rejected");
+            return _reverse ? -delta : delta;
+        }
+
         private readonly CanvasProfile _canvas = new();
-        private readonly PreviewStrip? _strip;
         private readonly HorizontalStitchBuffer _horizontal;
         private readonly HorizontalCanvasProfile _horizontalCanvas = new();
-        private readonly HorizontalPreviewStrip? _horizontalStrip;
         private readonly int _verticalLimit;
         private readonly int _horizontalLimit;
         private readonly System.Diagnostics.Stopwatch _previewClock = System.Diagnostics.Stopwatch.StartNew();
@@ -355,6 +365,7 @@ public static class ScrollingCaptureService
             _hint = hint;
             _preview = preview;
             _ct = ct;
+            _live = frameSource is null;
             _grab = frameSource ?? CaptureService.CaptureScreenRegionWithoutLayeredWindows;
             _cursor = cursorSource ?? CursorPoint;
             _scrollInput = scrollInput;
@@ -363,11 +374,6 @@ public static class ScrollingCaptureService
             _horizontalLimit = ScrollingCaptureLimits.MaxLengthForCrossAxis(region.Height);
             _stitch = new StitchBuffer(region.Width, _verticalLimit);
             _horizontal = new HorizontalStitchBuffer(region.Height, _horizontalLimit);
-            if (preview is not null)
-            {
-                _strip = new PreviewStrip(region.Width);
-                _horizontalStrip = new HorizontalPreviewStrip(region.Height);
-            }
         }
 
         public SD.Bitmap? Run()
@@ -408,9 +414,16 @@ public static class ScrollingCaptureService
 
                 if (!Resume()) break;
                 long frameStart = Now();
-                var frame = _scrolledBeforeFrame && _lastFrame != null
-                    ? PollAfterScroll(_lastFrame, GrabFrame, WaitForPoll, Now)
-                    : GrabFrame();
+                SD.Bitmap? frame;
+                if (_scrolledBeforeFrame && _lastFrame != null)
+                {
+                    // Compare raw screen frames during settling. Flip only the
+                    // accepted frame, never all the intermediate polls.
+                    Unflip(_lastFrame);
+                    try { frame = PollAfterScroll(_lastFrame, GrabFrame, WaitForPoll, Now); }
+                    finally { Unflip(_lastFrame); }
+                }
+                else frame = GrabFrame();
                 if (frame is null)
                 {
                     if (!discard && !_ct.IsCancellationRequested)
@@ -444,13 +457,32 @@ public static class ScrollingCaptureService
                         ulong probe = ScrollMatcher.SparseProbe(frame);
                         skip = probe == _lastProbe && !_retryFractionalFrame;
                         _unchangedPolls = skip ? _unchangedPolls + 1 : 0;
+                        // BitBlt can catch a compositor update halfway down the
+                        // screen. Confirm a changed live frame after presentation
+                        // so two halves of one wheel tick cannot both be appended.
+                        if (!skip && _live && _lastFrame is not null)
+                        {
+                            DwmFlush();
+                            var settled = GrabFrame();
+                            frame.Dispose();
+                            frame = settled;
+                            probe = ScrollMatcher.SparseProbe(frame);
+                            skip = probe == _lastProbe && !_retryFractionalFrame;
+                        }
                         _lastProbe = probe;
                     }
                     else _lastProbe = null;
 
-                    if (!skip && !(_direction == ScrollDirection.Horizontal
-                        ? ProcessHorizontal(frame) : ProcessVertical(frame)))
-                        break;
+                    if (skip && _previewPending)
+                        PushPreview(force: false);
+                    if (!skip)
+                    {
+                        bool sideways = _direction == ScrollDirection.Horizontal;
+                        int? delta = TrackNative(frame, sideways);
+                        if (_reverse) frame.RotateFlip(Flip);
+                        if (!(sideways ? ProcessHorizontal(frame, delta) : ProcessVertical(frame, delta)))
+                            break;
+                    }
                 }
                 finally
                 {
@@ -477,12 +509,13 @@ public static class ScrollingCaptureService
             try
             {
                 bool shared = result is not null && _stitchedFrames > 1 &&
-                    _rust?.FinishInto(result, _lastFrame, horizontal) == true;
-                Unflip(result);
-                if (result is not null)
+                    _rust?.FinishInto(result, _reverse ? null : _lastFrame, horizontal) == true;
+                Log.Info($"Scroll: export renderer={(shared ? "Rust" : "managed")}");
+                if (!shared) Unflip(result);
+                if (!shared && result is not null)
                 {
                     Unflip(_firstFrameKeep);
-                    if (!shared) DeduplicateStaticRails(result, horizontal);
+                    DeduplicateStaticRails(result, horizontal);
                 }
                 return result;
             }
@@ -495,15 +528,13 @@ public static class ScrollingCaptureService
 
         public void Dispose()
         {
-            UseManagedCanvas();
+            _rust?.Dispose();
             _timerResolution?.Dispose();
             _lastFrame?.Dispose();
             _firstFrameKeep?.Dispose();
             _savedEdge?.Dispose();
             _horizontal.Dispose();
             _stitch.Dispose();
-            _strip?.Dispose();
-            _horizontalStrip?.Dispose();
         }
 
         /// <summary>Puts a reverse capture back the right way up, once, at the end.</summary>
@@ -516,26 +547,17 @@ public static class ScrollingCaptureService
 
         // ------------------------------------------------------------ frames
 
-        private SD.Bitmap GrabFrame()
-        {
-            var frame = _grab(_region);
-            try
-            {
-                // The stored pre-scroll frame is already in stitch coordinates.
-                if (_reverse) frame.RotateFlip(Flip);
-                return frame;
-            }
-            catch
-            {
-                frame.Dispose();
-                throw;
-            }
-        }
+        private readonly bool _live;
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmFlush();
+
+        private SD.Bitmap GrabFrame() => _grab(_region);
 
         // ------------------------------------------------------------ vertical
 
         /// <summary>Handles one vertical (or not-yet-locked) frame. Returns false to end the capture.</summary>
-        private bool ProcessVertical(SD.Bitmap frame)
+        private bool ProcessVertical(SD.Bitmap frame, int? sharedDelta)
         {
             _framesSeen++;
             var sig = FrameSignature.Build(frame);
@@ -544,7 +566,6 @@ public static class ScrollingCaptureService
 
             if (_prevSig is null)
             {
-                if (_rust?.Track(frame) is null) UseManagedCanvas();
                 AdoptFirstFrame(frame, sig);
                 return true;
             }
@@ -557,14 +578,12 @@ public static class ScrollingCaptureService
                 _state = Track.Tracking;
                 SetHint(ScrollHint.None);
             }
-            int? sharedDelta = _rust?.Track(frame);
-            if (!sharedDelta.HasValue) UseManagedCanvas();
             if (!identical)
                 _match = MeasureSeam(frame, false, _runningHeader, _runningFooter);
             // Keep real per-lane confidence for calibration and prefer a
             // measured adjacent seam to a distant alias in a repeated list.
             if (_match.Offset > 0 && sharedDelta != _match.Offset)
-                UseManagedCanvas();
+                UseManagedCanvas("different accepted displacement");
             if (sharedDelta > 0 && _match.Offset == 0 && _state == Track.Tracking)
             {
                 identical = false;
@@ -580,8 +599,11 @@ public static class ScrollingCaptureService
                     int d = ScrollMatcher.FindOffset(sig, _prevSig, _runningHeader, _runningFooter);
                     if (d > 0) back = new SeamMatch(d, 0, 0, false);
                 }
+                if (back.Offset == 0 && sharedDelta < 0 && _state == Track.Tracking)
+                    back = new SeamMatch(-sharedDelta.Value, 1, 1, false);
                 if (back.Offset > 0)
                 {
+                    if (sharedDelta != -back.Offset) UseManagedCanvas("reverse displacement differs");
                     _direction = ScrollDirection.Vertical;
                     int position = _state == Track.Reviewing ? _reviewPos :
                         _canvas.Height + _runningFooter - sig.Height;
@@ -622,7 +644,7 @@ public static class ScrollingCaptureService
             {
                 if (!identical)
                 {
-                    if (_stitchedFrames > 1) _rust?.BeforeRefresh(_lastFrame!);
+                    if (!_reverse && _stitchedFrames > 1) _rust?.BeforeRefresh(_lastFrame!);
                     var refreshed = _verticalLeftMatchInset > 0 || _verticalRightMatchInset > 0
                         ? FrameSignature.Build(frame, _verticalLeftMatchInset, _verticalRightMatchInset) : sig;
                     int rows = Math.Min(_stitch.Height, sig.Height - _runningFooter - _runningHeader);
@@ -789,7 +811,6 @@ public static class ScrollingCaptureService
                 if (from < header) return UncertainJoin();
                 _stitch.Append(frame, from, rows);
                 _canvas.Append(matchSig, from, rows);
-                _strip?.Append(frame, from, rows);
                 _runningFooter = footer;
             }
             if (footer > _runningFooter && _stitch.Height > 1)
@@ -797,7 +818,6 @@ public static class ScrollingCaptureService
                 int delta = Math.Min(footer - _runningFooter, _stitch.Height - 1);
                 _stitch.Retract(delta);
                 _canvas.Retract(delta);
-                _strip?.Retract(delta);
                 _runningFooter = footer; // recorded now so a failed match can't re-retract
             }
 
@@ -892,13 +912,14 @@ public static class ScrollingCaptureService
             var movement = HorizontalMovement(frame, bands.Leading, bands.Trailing);
             if (movement.Offset == 0)
                 return false;
-            UseManagedCanvas();
+            _rust?.Dispose();
             _rust = new();
             _direction = ScrollDirection.Horizontal;
             _state = Track.Tracking;
+            TrackNative(_lastFrame!, horizontal: true);
             AdoptFirstHorizontalFrame(_lastFrame!);
             _stitch.Dispose();
-            keepGoing = ProcessHorizontal(frame, movement);
+            keepGoing = ProcessHorizontal(frame, TrackNative(frame, horizontal: true), movement);
             return true;
         }
 
@@ -913,7 +934,6 @@ public static class ScrollingCaptureService
             }
             _stitch.Append(frame, 0, frame.Height);
             _canvas.Append(sig, 0, sig.Height);
-            _strip?.Append(frame, 0, frame.Height);
             _stitchedFrames = 1;
             _prevSig = sig;
             _prevMatchSig = sig;
@@ -1168,6 +1188,7 @@ public static class ScrollingCaptureService
             // The newly revealed span is [h-footer-offset, h-footer). When the 32000px cap
             // clamps the row count, take rows from the TOP of that span (seam-adjacent) so
             // the last seam stays continuous.
+            if (_rust?.PendingRetry == true) UseManagedCanvas("managed recovery accepted a vertical seam");
             int newRows = Math.Min(offset, _verticalLimit - _stitch.Height);
             if (newRows <= 0)
                 return;
@@ -1217,7 +1238,6 @@ public static class ScrollingCaptureService
             if (heal > 0)
                 _canvas.Overwrite(sig, srcStart - heal, heal, _stitch.Height - newRows - heal);
             _canvas.Append(sig, srcStart, newRows);
-            _strip?.Append(frame, srcStart, newRows);
             if (!_paneScoped)
             {
                 int width = frame.Width;
@@ -1473,7 +1493,7 @@ public static class ScrollingCaptureService
         /// <summary>Horizontal capture mirrors the vertical recovery state machine: append
         /// aligned movement, re-lock anywhere in the captured canvas after a miss, and treat
         /// reverse movement as review rather than duplicating columns.</summary>
-        private bool ProcessHorizontal(SD.Bitmap frame, SeamMatch? initial = null)
+        private bool ProcessHorizontal(SD.Bitmap frame, int? sharedDelta, SeamMatch? initial = null)
         {
             _framesSeen++;
             bool auto = _scrolledBeforeFrame;
@@ -1486,19 +1506,17 @@ public static class ScrollingCaptureService
             }
 
             bool identical = ImageStitcher.FramesIdentical(_lastFrame!, frame);
-            int? sharedDelta = _rust?.Track(frame, horizontal: true);
-            if (!sharedDelta.HasValue) UseManagedCanvas();
             if (!identical) _match = initial ?? HorizontalMovement(frame, _runningLeftBand, _runningRightBand);
             if (_match.Offset != 0 && sharedDelta != _match.Offset)
-                UseManagedCanvas();
-            if (sharedDelta > 0 && _match.Offset == 0 && _state == Track.Tracking)
+                UseManagedCanvas("different accepted displacement");
+            if (sharedDelta is not null and not 0 && _match.Offset == 0 && _state == Track.Tracking)
                 _match = new SeamMatch(sharedDelta.Value, 1, 1, false);
             if (identical || (_state == Track.Tracking && _match is { Offset: 0, Ambiguous: false } &&
                 (sharedDelta == 0 || ViewportContent.LocalChange(_lastFrame!, frame))))
             {
                 if (!identical)
                 {
-                    if (_stitchedFrames > 1) _rust?.BeforeRefresh(_lastFrame!);
+                    if (!_reverse && _stitchedFrames > 1) _rust?.BeforeRefresh(_lastFrame!);
                     // A late tile can replace its placeholder after the
                     // last wheel tick. Refresh pixels and hashes together.
                     int count = Math.Min(_horizontal.Width, frame.Width - _runningLeftBand - _runningRightBand);
@@ -1590,7 +1608,6 @@ public static class ScrollingCaptureService
                 int delta = Math.Min(right - _runningRightBand, _horizontal.Width - 1);
                 _horizontal.Retract(delta);
                 _horizontalCanvas.Retract(delta);
-                _horizontalStrip?.Retract(delta);
                 _runningRightBand = right;
             }
             if (_state == Track.Tracking && offset > 0)
@@ -1629,13 +1646,11 @@ public static class ScrollingCaptureService
 
         private void AdoptFirstHorizontalFrame(SD.Bitmap frame, ulong[]? columns = null)
         {
-            if (_rust?.Track(frame, horizontal: true) is null) UseManagedCanvas();
             if (!_paneScoped) _firstFrameKeep ??= (SD.Bitmap)frame.Clone();
             columns ??= ImageStitcher.ComputeColumnHashes(frame);
             int count = Math.Min(frame.Width, _horizontalLimit);
             _horizontal.Append(frame, 0, count);
             _horizontalCanvas.Append(columns, 0, count);
-            _horizontalStrip?.Append(frame, 0, count);
             _stitchedFrames = 1;
             // Switching axes reuses the initial frame. Wait for its signed
             // match before announcing a direction or refreshing the preview.
@@ -1648,6 +1663,7 @@ public static class ScrollingCaptureService
 
         private void AppendHorizontal(SD.Bitmap frame, ulong[] columns, int offset, int left, int right)
         {
+            if (_rust?.PendingRetry == true) UseManagedCanvas("managed recovery accepted a horizontal seam");
             int newColumns = Math.Min(offset, _horizontalLimit - _horizontal.Width);
             if (newColumns <= 0) return;
             int sourceX = Math.Max(left, frame.Width - right - offset);
@@ -1655,7 +1671,6 @@ public static class ScrollingCaptureService
             ObserveRails(frame, horizontal: true, offset);
             _horizontal.Append(frame, sourceX, newColumns);
             _horizontalCanvas.Append(columns, sourceX, newColumns);
-            _horizontalStrip?.Append(frame, sourceX, newColumns);
             _stitchedFrames++;
             _state = Track.Tracking;
             _horizontalReviewPos = -1;
@@ -1741,7 +1756,6 @@ public static class ScrollingCaptureService
         // chrome. Rebuild the profile because gradient energy is directional.
         private void ReverseCanvas(SD.Bitmap frame)
         {
-            UseManagedCanvas();
             AttachTrailingBandOnce();
             _reverse = !_reverse;
             _probeOpposite = false;
@@ -1758,10 +1772,8 @@ public static class ScrollingCaptureService
                 int count = image.Width - _runningRightBand;
                 _horizontal.Retract(_horizontal.Width);
                 _horizontalCanvas.Retract(_horizontalCanvas.Width);
-                _horizontalStrip?.Clear();
                 _horizontal.Append(image, 0, count);
                 _horizontalCanvas.Append(ImageStitcher.ComputeColumnHashes(image), 0, count);
-                _horizontalStrip?.Append(image, 0, count);
             }
             else
             {
@@ -1770,10 +1782,8 @@ public static class ScrollingCaptureService
                 (_runningHeader, _runningFooter) = (_runningFooter, _runningHeader);
                 int count = image.Height - _runningFooter;
                 _canvas.Retract(_canvas.Height);
-                _strip?.Clear();
                 _stitch.Append(image, 0, count);
                 _canvas.Append(FrameSignature.Build(image, _verticalLeftMatchInset, _verticalRightMatchInset), 0, count);
-                _strip?.Append(image, 0, count);
                 _prevSig = FrameSignature.Build(_lastFrame);
                 _prevMatchSig = _prevSig;
             }
@@ -2019,18 +2029,22 @@ public static class ScrollingCaptureService
         {
             if (_preview is null)
                 return;
-            if (!force && _previewClock.ElapsedMilliseconds < PreviewThrottleMs)
-                return;
+            _previewPending = !force && _previewClock.ElapsedMilliseconds < PreviewThrottleMs;
+            if (_previewPending) return;
             _previewClock.Restart();
             SD.Bitmap? snap = null;
             try
             {
-                snap = _direction == ScrollDirection.Horizontal
-                    ? _horizontalStrip?.SnapshotWhole()
-                    : _strip?.SnapshotWhole();
-                snap = Unflip(snap); // the strip is stitched in flipped space on a reverse run
+                snap = _rust?.Preview();
+                if (!_previewLogged && snap is not null)
+                {
+                    _previewLogged = true;
+                    Log.Info("Scroll: Rust live preview active");
+                }
+                snap ??= Unflip(_direction == ScrollDirection.Horizontal
+                    ? _horizontal.Snapshot() : _stitch.Snapshot());
                 if (snap is not null)
-                    _preview(snap); // callback takes ownership
+                    _preview(snap); // The UI now owns the bitmap.
             }
             catch (Exception ex)
             {
@@ -2107,7 +2121,8 @@ public static class ScrollingCaptureService
     private sealed class StitchBuffer(int width, int maxHeight) : IDisposable
     {
         private readonly List<SD.Bitmap> _blocks = new();
-        private readonly int _blockRows = Math.Clamp(2 * 1024 * 1024 / width, 1, 1024);
+        // Bound unused capacity at the tail of the recovery canvas to 2 MiB.
+        private readonly int _blockRows = Math.Clamp(2 * 1024 * 1024 / (width * 4), 1, 1024);
         public int Height { get; private set; }
 
         public void Append(SD.Bitmap frame, int srcY, int rows, int heal = 0)
@@ -2144,6 +2159,15 @@ public static class ScrollingCaptureService
                 rows -= count;
             }
         }
+
+        public SD.Bitmap? Snapshot() => SnapshotCanvas(width, Height, g =>
+        {
+            for (int y = 0; y < Height; y += _blockRows)
+            {
+                var slice = new SD.Rectangle(0, 0, width, Math.Min(_blockRows, Height - y));
+                g.DrawImage(_blocks[y / _blockRows], 0, y, slice, SD.GraphicsUnit.Pixel);
+            }
+        });
 
         public SD.Bitmap? Take()
         {
@@ -2273,6 +2297,9 @@ public static class ScrollingCaptureService
 
         public void Retract(int columns) => Width = Math.Max(0, Width - columns);
 
+        public SD.Bitmap? Snapshot() => SnapshotCanvas(Width, _height, g =>
+            g.DrawImage(_buffer!, 0, 0, new SD.Rectangle(0, 0, Width, _height), SD.GraphicsUnit.Pixel));
+
         public SD.Bitmap? Take()
         {
             if (_buffer is null || Width == 0) return null;
@@ -2313,177 +2340,19 @@ public static class ScrollingCaptureService
         }
     }
 
-    /// <summary>Incremental low-resolution horizontal preview; appended columns are scaled
-    /// once, avoiding repeated downscales of the full growing capture.</summary>
-    private sealed class HorizontalPreviewStrip : IDisposable
+    // Only recovery needs a managed thumbnail. Draw from the blocks already
+    // retained for recovery, without a second growing strip or a full copy.
+    private static SD.Bitmap? SnapshotCanvas(int width, int height, Action<SD.Graphics> draw)
     {
-        private const int MaxPreviewWidth = 204;
-        private const int MaxPreviewHeight = 280;
-        private readonly int _height;
-        private readonly double _scale;
-        private SD.Bitmap? _strip;
-        private int _used;
-
-        public HorizontalPreviewStrip(int regionHeight)
-        {
-            _height = Math.Min(MaxPreviewHeight, regionHeight);
-            _scale = _height / (double)regionHeight;
-        }
-
-        public void Append(SD.Bitmap frame, int sourceX, int columns)
-        {
-            if (columns <= 0) return;
-            int scaled = Math.Max(1, (int)Math.Round(columns * _scale));
-            EnsureCapacity(_used + scaled);
-            using var graphics = SD.Graphics.FromImage(_strip!);
-            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
-            graphics.DrawImage(frame,
-                new SD.Rectangle(_used, 0, scaled, _height),
-                new SD.Rectangle(sourceX, 0, columns, frame.Height),
-                SD.GraphicsUnit.Pixel);
-            _used += scaled;
-        }
-
-        public void Retract(int sourceColumns)
-        {
-            int scaled = Math.Max(1, (int)Math.Round(sourceColumns * _scale));
-            _used = Math.Max(0, _used - scaled);
-        }
-
-        public void Clear() => _used = 0;
-
-        public SD.Bitmap? SnapshotWhole()
-        {
-            if (_strip is null || _used == 0) return null;
-            double scale = Math.Min(1.0, MaxPreviewWidth / (double)_used);
-            int width = Math.Max(1, (int)Math.Round(_used * scale));
-            int height = Math.Max(1, (int)Math.Round(_height * scale));
-            var snapshot = CreateBuffer(width, height, snapshot =>
+        if (width == 0 || height == 0) return null;
+        double scale = Math.Min(1, Math.Min(408d / width, 560d / height));
+        return CreateBuffer(Math.Max(1, (int)Math.Round(width * scale)),
+            Math.Max(1, (int)Math.Round(height * scale)), image =>
             {
-                using var graphics = SD.Graphics.FromImage(snapshot);
-                graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
-                graphics.DrawImage(_strip,
-                    new SD.Rectangle(0, 0, width, height),
-                    new SD.Rectangle(0, 0, _used, _height),
-                    SD.GraphicsUnit.Pixel);
+                using var g = SD.Graphics.FromImage(image);
+                g.ScaleTransform((float)image.Width / width, (float)image.Height / height);
+                draw(g);
             });
-            return snapshot;
-        }
-
-        public void Dispose()
-        {
-            _strip?.Dispose();
-            _strip = null;
-        }
-
-        private void EnsureCapacity(int columns)
-        {
-            if (_strip is not null && columns <= _strip.Width) return;
-            int capacity = Math.Max(columns, (_strip?.Width ?? 1024) * 2);
-            var grown = CreateBuffer(capacity, _height, grown =>
-            {
-                if (_strip is not null)
-                {
-                    using var graphics = SD.Graphics.FromImage(grown);
-                    graphics.DrawImage(_strip,
-                        new SD.Rectangle(0, 0, _used, _height),
-                        new SD.Rectangle(0, 0, _used, _height),
-                        SD.GraphicsUnit.Pixel);
-                    _strip.Dispose();
-                }
-            });
-            _strip = grown;
-        }
-    }
-
-    // =====================================================================
-    //  Incremental preview strip (audit: downscaling the whole growing stitch
-    //  per refresh stalled the capture thread; this scales only appended rows)
-    // =====================================================================
-
-    private sealed class PreviewStrip : IDisposable
-    {
-        private const int MaxStripWidth = 204;
-        private const int WindowHeight = 280;
-
-        private SD.Bitmap? _strip;
-        private readonly int _width;
-        private readonly double _scale;
-        private int _used;
-
-        public PreviewStrip(int regionWidth)
-        {
-            _width = Math.Min(MaxStripWidth, regionWidth); // never upscale a narrow region
-            _scale = _width / (double)regionWidth;
-        }
-
-        public void Append(SD.Bitmap frame, int srcY, int rows)
-        {
-            if (rows <= 0) return;
-            int scaled = Math.Max(1, (int)Math.Round(rows * _scale));
-            EnsureCapacity(_used + scaled);
-            using var g = SD.Graphics.FromImage(_strip!);
-            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
-            g.DrawImage(frame,
-                new SD.Rectangle(0, _used, _width, scaled),
-                new SD.Rectangle(0, srcY, frame.Width, rows),
-                SD.GraphicsUnit.Pixel);
-            _used += scaled;
-        }
-
-        public void Retract(int sourceRows)
-        {
-            int scaled = Math.Max(1, (int)Math.Round(sourceRows * _scale));
-            _used = Math.Max(0, _used - scaled);
-        }
-
-        public void Clear() => _used = 0;
-
-        /// <summary>The WHOLE growing capture, downscaled to fit the preview box — CleanShot
-        /// shows the entire stitched image shrinking as it grows, and that overview (not just
-        /// the newest edge) is what tells the user whether the capture is keeping up.</summary>
-        public SD.Bitmap? SnapshotWhole()
-        {
-            if (_strip is null || _used == 0)
-                return null;
-            double s = Math.Min(1.0, WindowHeight / (double)_used);
-            int w = Math.Max(1, (int)Math.Round(_width * s));
-            int h = Math.Max(1, (int)Math.Round(_used * s));
-            var snap = CreateBuffer(w, h, snap =>
-            {
-                using var g = SD.Graphics.FromImage(snap);
-                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
-                g.DrawImage(_strip,
-                    new SD.Rectangle(0, 0, w, h),
-                    new SD.Rectangle(0, 0, _width, _used),
-                    SD.GraphicsUnit.Pixel);
-            });
-            return snap;
-        }
-
-        public void Dispose()
-        {
-            _strip?.Dispose();
-            _strip = null;
-        }
-
-        private void EnsureCapacity(int rows)
-        {
-            if (_strip is not null && rows <= _strip.Height)
-                return;
-            int cap = Math.Max(rows, (_strip?.Height ?? 1024) * 2);
-            var grown = CreateBuffer(_width, cap, grown =>
-            {
-                if (_strip is not null)
-                {
-                    using var g = SD.Graphics.FromImage(grown);
-                    g.DrawImage(_strip, new SD.Rectangle(0, 0, _width, _used),
-                        new SD.Rectangle(0, 0, _width, _used), SD.GraphicsUnit.Pixel);
-                    _strip.Dispose();
-                }
-            });
-            _strip = grown;
-        }
     }
 
     // =====================================================================

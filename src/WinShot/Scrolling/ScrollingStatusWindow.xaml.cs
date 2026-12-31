@@ -95,7 +95,7 @@ public static class ScrollingStatusWindow
                 text => MarshalStatus(controls, preview, text),
                 hint => MarshalHint(controls, preview, hint),
                 cts.Token, controls.Session,
-                thumb => PushPreview(preview, thumb),
+                preview.QueueImage,
                 paneScoped: paneScoped,
                 reverse: reverse);
 
@@ -132,25 +132,6 @@ public static class ScrollingStatusWindow
             try { controls.Close(); controls.Dispose(); } catch { /* best effort */ }
             try { preview.Close(); preview.Dispose(); } catch { /* best effort */ }
             try { overlay.Close(); overlay.Dispose(); } catch { /* best effort */ }
-        }
-    }
-
-    /// <summary>
-    /// The live-stitch snapshot arrives on a capture thread with ownership transferred here;
-    /// hand it to the preview panel (which takes ownership) on its UI thread.
-    /// </summary>
-    private static void PushPreview(ScrollPreviewPanel preview, SD.Bitmap thumb)
-    {
-        try
-        {
-            if (!preview.IsDisposed && preview.IsHandleCreated)
-                preview.BeginInvoke(new Action(() => preview.SetImage(thumb)));
-            else
-                thumb.Dispose();
-        }
-        catch
-        {
-            thumb.Dispose();
         }
     }
 
