@@ -57,7 +57,8 @@ Type: files; Name: "{app}\licenses\SkiaSharp-NativeAssets-THIRD-PARTY-NOTICES.tx
 Type: files; Name: "{app}\licenses\README.txt"
 
 [Files]
-Source: "..\publish\WinShot\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\publish\WinShot\winshot_ffi.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\publish\WinShot\*"; Excludes: "winshot_ffi.dll"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "register-autostart.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

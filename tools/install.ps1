@@ -32,7 +32,7 @@ Write-Host "Publishing WinShot before stopping the installed app (self-contained
 dotnet publish $proj -c Release -r win-x64 --self-contained $portable "-p:PublishReadyToRun=$($desktop.ToString().ToLowerInvariant())" "-p:PublishSingleFile=$portable" "-p:EnableCompressionInSingleFile=$portable" -o $stage --nologo
 if ($LASTEXITCODE -ne 0) { throw "Publish failed with exit code $LASTEXITCODE; the installed app was not changed." }
 & (Join-Path $PSScriptRoot 'build-host.ps1') -OutputDir $stage
-foreach ($required in 'WinShot.Host.exe','WinShot.exe','THIRD_PARTY_NOTICES.md','licenses\WinShot.txt','Theme\Icons') {
+foreach ($required in 'WinShot.Host.exe','WinShot.exe','winshot_ffi.dll','THIRD_PARTY_NOTICES.md','licenses\WinShot.txt','Theme\Icons') {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $required))) { throw "Publish did not produce $required." }
 }
 

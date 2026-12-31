@@ -86,8 +86,17 @@ try {
         return
     }
 
+    # WinShot.csproj builds this target before publish. Use the same Cargo cache
+    # and verify that publish did not keep an older DLL with a newer timestamp.
+    $rustDir = "$src\WinShot\obj\winshot-rust"
+    & cargo build --locked --release -p winshot-ffi --manifest-path "$src\..\Cargo.toml" --target x86_64-pc-windows-msvc --target-dir $rustDir
+    if ($LASTEXITCODE) { throw 'Rust scroll library build failed.' }
+    $ffi = "$rustDir\x86_64-pc-windows-msvc\release\winshot_ffi.dll"
     & dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=false -p:PublishSingleFile=false "-p:Version=$($v.ToString(3))" -o $stage
     if ($LASTEXITCODE) { throw 'WinShot publish failed.' }
+    if ((Get-FileHash -LiteralPath "$stage\winshot_ffi.dll").Hash -ne (Get-FileHash -LiteralPath $ffi).Hash) {
+        throw 'Published winshot_ffi.dll does not match the Release build.'
+    }
     & "$PSScriptRoot\build-host.ps1" -OutputDir $stage -Version $v
     Get-ChildItem -LiteralPath $stage -File -Recurse -Filter '*.pdb' | Remove-Item
     # SatelliteResourceLanguages already limits managed translations to English.
@@ -111,7 +120,7 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead("$work\$package")
     try {
-        $required = @($hostExecutable,'WinShot.exe','WinShot.ShellExt.dll','AppxManifest.xml','resources.pri','coreclr.dll')
+        $required = @($hostExecutable,'WinShot.exe','WinShot.ShellExt.dll','AppxManifest.xml','resources.pri','coreclr.dll','winshot_ffi.dll')
         foreach ($png in Get-ChildItem -LiteralPath $assets -Filter '*.png') { $required += "Assets/$($png.Name)" }
         foreach ($file in $required) {
             if (!$zip.GetEntry($file).Length) { throw "Missing or empty package file $file" }

@@ -73,7 +73,7 @@ public class MsixPackageBuildTests
         // The packaging run supplies an exact archive for payload and manifest checks.
         if (Environment.GetEnvironmentVariable("WINSHOT_TEST_MSIX") is not { } path) return;
         using var archive = ZipFile.OpenRead(path);
-        foreach (var name in new[] { "WinShot.Host.exe", "WinShot.exe", "WinShot.ShellExt.dll", "resources.pri" })
+        foreach (var name in new[] { "WinShot.Host.exe", "WinShot.exe", "WinShot.ShellExt.dll", "winshot_ffi.dll", "resources.pri" })
             Assert.True(archive.GetEntry(name)?.Length > 0, name);
         using var manifestStream = archive.GetEntry("AppxManifest.xml")!.Open();
         var package = XDocument.Load(manifestStream);
