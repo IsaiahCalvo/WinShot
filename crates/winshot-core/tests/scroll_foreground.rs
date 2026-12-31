@@ -686,3 +686,23 @@ fn rounded_prompt_edge_in_a_blank_chat_margin_is_not_a_rail() {
         },
     );
 }
+
+#[test]
+fn moving_browser_scrollbar_is_not_a_fixed_column() {
+    let page = pattern(W as u32, (H + END) as u32, 612);
+    let draw = |p| {
+        let mut f = page.view().crop(rect(0, p, W, H)).unwrap();
+        f.fill(rect(0, 0, W, 120), DARK);
+        label(&mut f, W - 38, 10, "Tools");
+        f.fill(rect(0, 60, W, 1), INK);
+        f.fill(rect(W - 15, 120, 15, H - 120), [250; 4]);
+        f.fill(rect(W - 15, 120, 1, H - 120), [232; 4]);
+        f.fill(rect(W - 11, 124 + p / 6, 8, 70), [193; 4]);
+        f
+    };
+    let mut s = Session::begin(Vertical, draw(0).view(), IMAGE_BUDGET).unwrap();
+    for p in [60, 150, 270, 390] {
+        s.feed(draw(p).view()).unwrap();
+        assert_eq!(s.review_flags(), 0, "at {p}");
+    }
+}

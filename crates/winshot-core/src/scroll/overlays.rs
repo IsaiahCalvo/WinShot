@@ -362,6 +362,12 @@ impl Rail {
         while width > 0 && changed[width - 1].1 {
             width -= 1;
         }
+        // A browser scrollbar can be the entire fixed strip. A small
+        // first step changes only the two ends of its thumb. Keep the
+        // strict match for a track-sized strip, on either scroll axis.
+        if width <= 32 && changed[..width].iter().any(|&(_, body)| body) {
+            return 0;
+        }
         width
     }
 
