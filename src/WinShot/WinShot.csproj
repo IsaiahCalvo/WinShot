@@ -32,6 +32,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="../CaptureIcons.inc" LogicalName="CaptureIcons" />
     <Content Include="$(WinShotRustTargetDir)\x86_64-pc-windows-msvc\release\winshot_ffi.dll"
              Link="winshot_ffi.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

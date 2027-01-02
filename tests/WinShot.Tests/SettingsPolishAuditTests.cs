@@ -75,6 +75,18 @@ public class SettingsPolishAuditTests
         var tabs = (ListBox)window.FindName("SectionList");
         var recording = (ListBox)window.FindName("RecordingSubList");
         Assert.Equal(8, tabs.Items.Count);
+        string[] icons = ["gear", "Keyboard", "overlay", "Video", "Camera", "Pen", "Sliders", "Info"];
+        for (int i = 0; i < icons.Length; i++)
+        {
+            var header = (StackPanel)((ListBoxItem)tabs.Items[i]).Content;
+            string? icon = header.Children[0] switch
+            {
+                CaptureSymbol symbol => symbol.Symbol,
+                ContentControl { Content: SurveyGlyph glyph } => glyph.Icon,
+                _ => null
+            };
+            Assert.Equal(icons[i], icon);
+        }
         Assert.Equal(3, recording.Items.Count);
         var root = (FrameworkElement)window.Content;
         Assert.True(window.UseLayoutRounding && window.SnapsToDevicePixels);

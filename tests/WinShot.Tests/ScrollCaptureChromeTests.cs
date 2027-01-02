@@ -157,9 +157,9 @@ public class ScrollCaptureChromeTests
         bar.Session.Detected = ScrollHeading.Right;
         bar.SetStatus("Right  ·  2800 × 600 px");
         bar.PerformAction(ScrollChromeAction.Pause);
-        var speed = Assert.IsType<DarkButton>(Assert.Single(bar.Controls.Find("ScrollCaptureSpeed", true)));
-        speed.PerformClick();
-        speed.PerformClick();
+        Assert.Empty(bar.Controls.Find("ScrollCaptureSpeed", true));
+        foreach (var direction in new[] { "Down", "Up", "Right", "Left" })
+            Assert.True(Assert.Single(bar.Controls.Find("ScrollCapture" + direction, true)).Visible);
         PumpUntil(() => Motion.Holders == 0);
         var cancel = Assert.Single(bar.Controls.Find("ScrollCaptureCancel", true));
         Assert.True(cancel.Right <= cancel.Parent!.ClientSize.Width,
@@ -228,6 +228,24 @@ public class ScrollCaptureChromeTests
 
         PumpUntil(() => Motion.Holders == 0);
         Assert.Equal(0, Motion.Holders);
+    }
+
+    [Fact]
+    public void PreviewCoalescesBurstWhileUiThreadIsBusy()
+    {
+        using var preview = new ScrollPreviewPanel(new SD.Rectangle(10, 10, 800, 500));
+        preview.Show();
+        var picture = Assert.IsType<WF.PictureBox>(Assert.Single(preview.Controls.Find("ScrollCapturePreview", true)));
+        for (int frame = 0; frame < 240; frame++)
+        {
+            var image = new SD.Bitmap(24, 24);
+            image.SetPixel(0, 0, SD.Color.FromArgb(frame, 10, 20));
+            preview.QueueImage(image);
+        }
+        WF.Application.DoEvents();
+        Assert.Equal(239, Assert.IsType<SD.Bitmap>(picture.Image).GetPixel(0, 0).R);
+        preview.Close();
+        PumpUntil(() => Motion.Holders == 0);
     }
 
     [Fact]

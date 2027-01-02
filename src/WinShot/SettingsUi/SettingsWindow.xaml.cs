@@ -668,6 +668,10 @@ public partial class SettingsWindow : Window
         AllInOneRememberCheck.IsChecked = s.AllInOneRememberLast;
         if (_languagesLoaded || SectionList.SelectedIndex == 6)
             PopulateLanguages(s);
+        OcrAutoCopyCheck.IsChecked = s.OcrAutoCopy;
+        OcrShowCardCheck.IsChecked = s.OcrShowCard;
+        OcrDetectQrCheck.IsChecked = s.OcrDetectQr;
+        SelectByTag(OcrDismissCombo, s.OcrDismissSeconds.ToString(), fallbackIndex: 1);
         OcrJoinLinesCheck.IsChecked = s.OcrJoinLines;
         OcrDetectLinksCheck.IsChecked = s.OcrDetectLinks;
         HistoryLimitBox.Text = s.HistoryLimit.ToString();
@@ -1260,6 +1264,10 @@ public partial class SettingsWindow : Window
         s.PinnedRoundedCorners = PinnedRoundedCornersCheck.IsChecked == true;
         s.PinnedShadow = PinnedShadowCheck.IsChecked == true;
         s.PinnedBorder = PinnedBorderCheck.IsChecked == true;
+        s.OcrAutoCopy = OcrAutoCopyCheck.IsChecked == true;
+        s.OcrShowCard = OcrShowCardCheck.IsChecked == true;
+        s.OcrDetectQr = OcrDetectQrCheck.IsChecked == true;
+        s.OcrDismissSeconds = int.Parse(SelectedTag(OcrDismissCombo, "5"));
         s.OcrJoinLines = OcrJoinLinesCheck.IsChecked == true;
         s.OcrDetectLinks = OcrDetectLinksCheck.IsChecked == true;
 
@@ -1612,6 +1620,10 @@ public partial class SettingsWindow : Window
         Accessible(PinnedShadowCheck, "Pinned screenshot shadow", "Show a shadow around pinned screenshots.");
         Accessible(PinnedBorderCheck, "Pinned screenshot border", "Show a border around pinned screenshots.");
         Accessible(AllInOneRememberCheck, "Remember All-In-One selection", "Restore the last All-In-One selection.");
+        Accessible(OcrAutoCopyCheck, "Automatically copy captured text", "Copy recognized text to the clipboard.");
+        Accessible(OcrShowCardCheck, "Show OCR result card", "Show recognized text in the bottom-right corner.");
+        Accessible(OcrDismissCombo, "Dismiss OCR card after", "Choose a delay or close the card manually.");
+        Accessible(OcrDetectQrCheck, "Detect QR codes", "Include decoded QR codes in the result.");
         Accessible(OcrJoinLinesCheck, "Join recognized text lines", "Copy recognized text as joined lines instead of preserving line breaks.");
         Accessible(NotifyOcrCombo, "Text captured confirmation", "Choose how WinShot confirms that text was recognized and copied.");
         Accessible(NotifyCopyCombo, "Copied confirmation", "Choose how WinShot confirms that a capture reached the clipboard.");
@@ -1642,6 +1654,7 @@ public partial class SettingsWindow : Window
             AdjustSelectionCheck, WindowBackgroundCombo, WindowPaddingCombo,
             CursorOnScreenshotsCheck, TemplateBox, HistorySlider,
             PinnedRoundedCornersCheck, PinnedShadowCheck, PinnedBorderCheck, AllInOneRememberCheck,
+            OcrAutoCopyCheck, OcrShowCardCheck, OcrDetectQrCheck, OcrDismissCombo,
             OcrJoinLinesCheck, OcrDetectLinksCheck, OcrLanguageCombo, AskForNameCheck,
             NotifyOcrCombo, NotifyCopyCombo, NotifySaveCombo,
         })

@@ -114,6 +114,10 @@ constexpr NumberSetting NewSettings[]{
     {L"KeystrokePosition",&NativeSettings::keyPosition,0,5},
     {L"HideCursorWhenTyping",&NativeSettings::hideCursorTyping,0,1},
     {L"DownscaleHiDpi",&NativeSettings::downscaleHiDpi,0,1},
+    {L"OcrAutoCopy",&NativeSettings::ocrAutoCopy,0,1},
+    {L"OcrShowCard",&NativeSettings::ocrShowCard,0,1},
+    {L"OcrDismissSeconds",&NativeSettings::ocrDismissSeconds,0,8},
+    {L"OcrDetectQr",&NativeSettings::ocrDetectQr,0,1},
     {L"OcrDetectLinks",&NativeSettings::ocrDetectLinks,0,1},
     {L"QuickCorner",&NativeSettings::quickCorner,0,3},
     {L"QuickScale",&NativeSettings::quickScale,75,150},
@@ -187,6 +191,8 @@ void ReadShippedSnapshot(const std::wstring& path,NativeSettings& result,bool tr
         string(L"SaveFolder",result.folder);
         string(L"FileNameTemplate",result.name);
         string(L"OcrLanguage",result.ocrLanguage);
+        // Managed settings use "auto" for the native user-profile default.
+        if (!_wcsicmp(result.ocrLanguage.c_str(),L"auto")) result.ocrLanguage.clear();
         flag(L"LaunchAtStartup",result.startAtLogin);
         flag(L"CheckForUpdatesOnStartup",result.checkUpdates);
         flag(L"HideDesktopIconsDuringCapture",result.hideDesktopIcons);
@@ -227,6 +233,10 @@ void ReadShippedSnapshot(const std::wstring& path,NativeSettings& result,bool tr
         choice(L"KeystrokePosition",result.keyPosition,
             {L"top-left",L"top-center",L"top-right",L"bottom-left",L"bottom-center",L"bottom-right"});
         flag(L"HistoryEnabled",result.historyEnabled);
+        flag(L"OcrAutoCopy",result.ocrAutoCopy);
+        flag(L"OcrShowCard",result.ocrShowCard);
+        number(L"OcrDismissSeconds",result.ocrDismissSeconds,0,8);
+        flag(L"OcrDetectQr",result.ocrDetectQr);
         flag(L"OcrJoinLines",result.ocrJoin);
         flag(L"OcrDetectLinks",result.ocrDetectLinks);
         flag(L"ScreenshotPin",result.screenshotPin);
@@ -293,7 +303,7 @@ __declspec(noinline) void ReadFullSettings(const std::wstring& path,NativeSettin
     for (size_t i=0;i<std::size(InputKeys);++i)
         result.recordingInputs[i]=read(InputKeys[i],result.recordingInputs[i])!=0;
     GetPrivateProfileStringW(L"Native",L"OcrLanguage",result.ocrLanguage.c_str(),text,DWORD(std::size(text)),path.c_str());
-    result.ocrLanguage=text;
+    result.ocrLanguage=_wcsicmp(text,L"auto") ? text : L"";
     GetPrivateProfileStringW(L"Native",L"LastRecordingRegion",L"",text,DWORD(std::size(text)),path.c_str());
     LONG x{},y{},w{},h{};
     wchar_t extra{};
@@ -708,7 +718,7 @@ void TestSettingsPage(ID3D11Device* device,unsigned page,PCWSTR base) {
             {2026,12,0,20,14,32,8,0})!=L"QA 2026-12-20 2026-12-20 14.32.08.jpg") Check(E_FAIL);
         break;
     case Annotate: click(710,178); click(745,227); click(709,368); click(863,418); break;
-    case Advanced: click(861,483); click(861,334); break;
+    case Advanced: click(861,373); click(861,305); click(861,530); click(861,566); click(861,602); click(840,638); break;
     case About:
         if (!SendMessageW(d.window,WM_GETICON,ICON_SMALL,0) ||
             !SendMessageW(d.window,WM_GETICON,ICON_BIG,0) || pixel(unsigned(PageX(568)),218)==0x262628) Check(E_FAIL);
@@ -736,7 +746,7 @@ void TestSettingsPage(ID3D11Device* device,unsigned page,PCWSTR base) {
     case Annotate:
         if (v.annotateColor!=2 || v.annotateStroke!=2 || v.redactionStyle!=1 || v.sanitizedExport) Check(E_FAIL);
         break;
-    case Advanced: if (!v.downscaleHiDpi || !v.rememberAllInOne) Check(E_FAIL); break;
+    case Advanced: if (!v.downscaleHiDpi || !v.rememberAllInOne || v.ocrAutoCopy || v.ocrShowCard || v.ocrDetectQr || v.ocrDismissSeconds) Check(E_FAIL); break;
     }
 }
 void TestSettingsPersistence(PCWSTR base) {
@@ -775,6 +785,7 @@ void TestShippedSettingsSnapshot(PCWSTR base) {
         "HotkeyMeasure":"Ctrl+Shift+9","HotkeyHistory":"Ctrl+Shift+0","HotkeyPinLast":"Alt+P",
         "HotkeySelfTimer":"","HotkeyLoadClipboard":"","HotkeyPinCloseAll":"","HotkeyPinToggleVisibility":"",
         "OverlayAutoClose":false,"OverlayAutoCloseSeconds":0,"CrosshairMode":"command","PlaySounds":false,
+        "OcrLanguage":"auto","OcrAutoCopy":false,"OcrShowCard":false,"OcrDismissSeconds":8,
         "RecordingShowOverlay":true,"RecordingOpenEditor":false,"EditorSnapping":true,
         "EditorZoomMode":"Fit","EditorPinDock":"Right","AlwaysOnTop":true,
         "SmoothPencil":false,"InverseArrowDirection":true,"SelectorHintSessions":9,
@@ -792,10 +803,13 @@ void TestShippedSettingsSnapshot(PCWSTR base) {
             settings.crosshairMode || settings.playSounds || !settings.recording[0] || settings.recording[3] ||
             !settings.editorSnapping || settings.editorZoomMode || !settings.editorDockRight ||
             !settings.editorTopmost || settings.smoothPen || !settings.inverseArrow ||
-            settings.selectorHintSessions!=5) Check(E_FAIL);
+            settings.selectorHintSessions!=5 || !settings.ocrLanguage.empty() || settings.ocrAutoCopy ||
+            settings.ocrShowCard || settings.ocrDismissSeconds!=8) Check(E_FAIL);
     };
     check(loaded);
     WriteSettingsFile(native,loaded);
+    check(ReadSettingsFile(native));
+    if (!WritePrivateProfileStringW(L"Native",L"OcrLanguage",L"auto",native.c_str())) Check(E_FAIL);
     check(ReadSettingsFile(native));
     std::ifstream original(std::filesystem::path(path),std::ios::binary);
     if (std::string(std::istreambuf_iterator<char>(original),{})!=snapshot) Check(E_FAIL);

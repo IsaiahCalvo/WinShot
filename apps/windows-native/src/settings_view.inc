@@ -162,7 +162,15 @@ Image SettingsPixels(Dialog& d) {
             const auto box=rect(232,top,672,bottom-top);
             g.Round(box,13,ui::Chrome);
             ui::Outline(g,box,13);
-            text(title,rect(252,top+10,610,31),heading.Get());
+            const std::wstring_view name=title;
+            const auto symbol=name==L"After Text Capture (OCR)" ? ui::Icon::ExtractText :
+                name==L"Region selection" ? ui::Icon::SelectBox :
+                name==L"Window captures" ? ui::Icon::TaskView :
+                name==L"Image files" ? ui::Icon::Photo :
+                name==L"Notifications" ? ui::Icon::Info :
+                name==L"Screenshot background" ? ui::Icon::Background : Tabs[d.page].icon;
+            ui::Glyph(g,symbol,rect(250,top+10,20,31),17);
+            text(title,rect(278,top+10,584,31),heading.Get());
             if (*subtitle) text(subtitle,rect(252,top+37,630,19),caption.Get(),ui::Muted);
         };
         auto line=[&](float y){g.Fill({252,y,884,y+1},ui::Hairline);};
@@ -233,15 +241,17 @@ Image SettingsPixels(Dialog& d) {
                 const auto box=rect(x,top,width,height);
                 g.Round(box,14,ui::Chrome);
                 ui::Outline(g,box,14);
-                text(title,rect(x+16,top+8,width-32,29),heading.Get());
+                ui::Glyph(g,width>300 ? ui::Icon::Camera : top>550 ? ui::Icon::ExtractText : ui::Icon::Pin,
+                    rect(x+14,top+8,20,29),17);
+                text(title,rect(x+42,top+8,width-54,29),heading.Get());
             };
-            group(232,434,407,230,L"After capture");
+            group(232,434,407,230,L"After Screenshot Capture");
             group(651,434,253,121,L"Pinned images");
             group(651,568,253,96,L"Text capture");
             text(L"Screenshot",rect(448,465,76,23),middle.Get(),ui::Muted);
             text(L"Recording",rect(546,465,76,23),middle.Get(),ui::Muted);
-            constexpr PCWSTR labels[]{L"Show Quick Access",L"Copy to clipboard",L"Save to export folder",
-                L"Annotate",L"Pin",L"Open recording editor"};
+            constexpr PCWSTR labels[]{L"Show Quick Access Overlay",L"Copy to clipboard",L"Save automatically",
+                L"Open in Editor",L"Pin",L"Open recording editor"};
             for (unsigned i=0;i<std::size(labels);++i) {
                 const float y=500+28.f*i;
                 g.Fill({248,y-14,623,y-13},ui::Hairline);
@@ -406,7 +416,7 @@ Image SettingsPixels(Dialog& d) {
             choices(L"Wallpaper padding",414,571,100,v.windowPadding,{L"16 px",L"32 px",L"64 px"});
             row(L"Trim shadows outside rounded corners",455,v.trimWindowShadow!=0,[&v]{v.trimWindowShadow^=1;});
             card(498,666,L"Notifications");
-            choices(L"Text copied",551,571,100,v.notifyOcr,{L"In app",L"System",L"Off"});
+            choices(L"Text capture (card off)",551,571,100,v.notifyOcr,{L"In app",L"System",L"Off"});
             choices(L"Image copied",593,571,100,v.notifyCopy,{L"In app",L"System",L"Off"});
             choices(L"Image saved",635,571,100,v.notifySave,{L"In app",L"System",L"Off"});
         } else if (d.page==Screenshots) {
@@ -468,19 +478,18 @@ Image SettingsPixels(Dialog& d) {
             row(L"Smooth pencil strokes",526,v.smoothPen!=0,[&v]{v.smoothPen^=1;});
             row(L"Reverse arrow direction",565,v.inverseArrow!=0,[&v]{v.inverseArrow^=1;});
         } else if (d.page==Advanced) {
-            card(116,362,L"Region selection");
-            choices(L"Crosshair mode",174,555,105,v.crosshairMode,{L"Hold Ctrl",L"Always",L"Never"});
-            line(193);
-            row(L"Show crosshair",215,v.showCrosshair!=0,[&v]{v.showCrosshair^=1;});
-            line(234);
-            choices(L"Magnifier",256,467,135,v.showMagnifier,{L"With Ctrl or Alt",L"Always",L"Never"});
-            line(275);
-            row(L"Adjust region before capture",295,v.adjustSelection!=0,[&v]{v.adjustSelection^=1;});
-            line(314);
-            row(L"Reuse region in All-in-one",334,v.rememberAllInOne!=0,[&v]{v.rememberAllInOne^=1;});
-            card(376,551,L"Text recognition");
-            text(L"OCR language",rect(252,420,380,30));
-            pill(v.ocrLanguage.empty() ? L"Auto  ▾" : v.ocrLanguage+L"  ▾",rect(658,420,226,30),[&d,&v] {
+            card(116,427,L"Region selection");
+            choices(L"Crosshair mode",169,555,105,v.crosshairMode,{L"Hold Ctrl",L"Always",L"Never"});
+            row(L"Show crosshair",203,v.showCrosshair!=0,[&v]{v.showCrosshair^=1;});
+            choices(L"Magnifier",237,467,135,v.showMagnifier,{L"With Ctrl or Alt",L"Always",L"Never"});
+            row(L"Adjust region before capture",271,v.adjustSelection!=0,[&v]{v.adjustSelection^=1;});
+            row(L"Reuse region in All-in-One",305,v.rememberAllInOne!=0,[&v]{v.rememberAllInOne^=1;});
+            choices(L"Snap guides to edges",339,516,88,v.measureTolerance,{L"Off",L"Strong",L"Medium",L"Soft"});
+            row(L"Save high-DPI captures at 1x",373,v.downscaleHiDpi!=0,[&v]{v.downscaleHiDpi^=1;});
+            row(L"Include the cursor in screenshots",407,v.screenshotCursor!=0,[&v]{v.screenshotCursor^=1;});
+            card(440,666,L"After Text Capture (OCR)");
+            text(L"OCR language",rect(252,479,380,30));
+            pill(v.ocrLanguage.empty() ? L"Auto  ▾" : v.ocrLanguage+L"  ▾",rect(658,479,226,30),[&d,&v] {
                 if (!d.window) return;
                 const auto menu=CreatePopupMenu();
                 if (!menu) return;
@@ -489,18 +498,16 @@ Image SettingsPixels(Dialog& d) {
                         i+1,d.languages[i].empty() ? L"Auto" : d.languages[i].c_str());
                 RECT client{};
                 GetClientRect(d.window,&client);
-                POINT point{MulDiv(LONG(PageX(658)),Width(client),SettingsWidth),MulDiv(450,Height(client),SettingsHeight)};
+                POINT point{MulDiv(LONG(PageX(658)),Width(client),SettingsWidth),MulDiv(509,Height(client),SettingsHeight)};
                 ClientToScreen(d.window,&point);
                 const auto result=TrackPopupMenu(menu,TPM_RETURNCMD,point.x,point.y,0,d.window,nullptr);
                 DestroyMenu(menu);
                 if (result) v.ocrLanguage=d.languages[result-1];
             });
-            line(458);
-            row(L"Save high-DPI captures at 1x",483,v.downscaleHiDpi!=0,[&v]{v.downscaleHiDpi^=1;});
-            line(505);
-            row(L"Include the cursor in screenshots",527,v.screenshotCursor!=0,[&v]{v.screenshotCursor^=1;});
-            card(566,654,L"Measurement");
-            choices(L"Snap guides to edges",629,516,88,v.measureTolerance,{L"Off",L"Strong",L"Medium",L"Soft"});
+            row(L"Automatically copy captured text",530,v.ocrAutoCopy!=0,[&v]{v.ocrAutoCopy^=1;});
+            row(L"Show result card in the bottom-right corner",566,v.ocrShowCard!=0,[&v]{v.ocrShowCard^=1;});
+            row(L"Detect QR codes",602,v.ocrDetectQr!=0,[&v]{v.ocrDetectQr^=1;});
+            choices(L"Dismiss card after",638,516,88,v.ocrDismissSeconds,{L"3 s",L"5 s",L"8 s",L"Manual"},{3,5,8,0});
         } else {
             const auto box=rect(232,116,672,456);
             g.Round(box,13,ui::Chrome);

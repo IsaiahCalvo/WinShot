@@ -9,6 +9,7 @@
 #pragma comment(lib, "wtsapi32.lib")
 #include "Keys.h"
 #include "Pipe.h"
+#include "../CaptureMenu.h"
 
 namespace {
 using std::wstring;
@@ -135,12 +136,23 @@ int startManagedTray(const vector<wstring>& commands) {
 
 constexpr UINT TrayMessage = WM_APP + 1;
 enum Timer : UINT_PTR { Reload = 1, RetryWorker, ReadTimeout, RetryTray, RetryWatch, TrimWorkingSet, RetryKeys };
-const struct { const wchar_t* text; const wchar_t* command; } menuItems[] = {
-    {L"Capture Region", L"capture-area"}, {L"Capture Window", L"capture-window"},
-    {L"Capture Fullscreen", L"capture-fullscreen"}, {L"Scrolling Capture", L"scrolling"},
-    {L"All-in-One", L"all-in-one"}, {L"Record Screen", L"record"},
-    {L"Capture Text (OCR)", L"ocr"}, {L"Color Picker", L"pick-color"},
-    {L"History", L"history"}, {L"Settings", L"settings"}, {L"Quit", L"exit"}
+const struct { PCWSTR text; PCWSTR command; const char* icon; } menuItems[] = {
+    {L"All-in-One", L"all-in-one", capture_menu::reticle},
+    {L"Capture Area", L"capture-area", capture_menu::area},
+    {L"Capture Previous Area", L"capture-previous", capture_menu::previous},
+    {L"Capture Fullscreen", L"capture-fullscreen", capture_menu::display},
+    {L"Capture Window", L"capture-window", capture_menu::window},
+    {L"Capture Fullscreen (Self-Timer)", L"self-timer", capture_menu::timer},
+    {L"Scrolling Capture", L"scrolling", capture_menu::scroll},
+    {L"Record Screen", L"record", capture_menu::video},
+    {L"Capture Text (OCR)", L"ocr", capture_menu::ocr},
+    {L"Color Picker", L"pick-color", capture_menu::color},
+    {L"Measure", L"measure", capture_menu::ruler},
+    {L"Capture History", L"history", capture_menu::history},
+    {L"Open Image\u2026", L"open-image", capture_menu::photo},
+    {L"Restore Last Overlay", L"restore-last", capture_menu::restore},
+    {L"Settings\u2026", L"settings", capture_menu::gear},
+    {L"Quit WinShot", L"exit", capture_menu::power}
 };
 
 struct Hotkey {
@@ -197,15 +209,27 @@ class Host {
     }
     void menu() {
         HMENU popup = CreatePopupMenu();
+        if (!popup) return;
+        const auto background = CreateSolidBrush(RGB(38,38,40));
+        MENUINFO theme{sizeof(theme)};
+        theme.fMask = MIM_BACKGROUND;
+        theme.hbrBack = background;
+        SetMenuInfo(popup, &theme);
         for (UINT i = 0; i < ARRAYSIZE(menuItems); ++i) {
-            if (i == 8 || i == 10) AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
-            AppendMenuW(popup, MF_STRING, i + 1, menuItems[i].text);
+            if (i == 7 || i == 11 || i == 14) AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+            MENUITEMINFOW row{sizeof(row)};
+            row.fMask = MIIM_ID | MIIM_FTYPE | MIIM_STRING;
+            row.wID = i + 1;
+            row.fType = MFT_OWNERDRAW;
+            row.dwTypeData = const_cast<LPWSTR>(menuItems[i].text);
+            InsertMenuItemW(popup, GetMenuItemCount(popup), TRUE, &row);
         }
         POINT pt{};
         GetCursorPos(&pt);
         SetForegroundWindow(window);
         UINT item = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, window, nullptr);
         DestroyMenu(popup);
+        DeleteObject(background);
         PostMessageW(window, WM_NULL, 0, 0);
         if (item && item <= ARRAYSIZE(menuItems)) dispatch(menuItems[item - 1].command);
     }
@@ -366,6 +390,29 @@ class Host {
             return 0;
         }
         switch (msg) {
+        case WM_MEASUREITEM: {
+            auto& row = *reinterpret_cast<MEASUREITEMSTRUCT*>(l);
+            if (row.CtlType != ODT_MENU) return FALSE;
+            const auto dpi = GetDpiForWindow(window);
+            row.itemWidth = MulDiv(274, dpi, 96);
+            row.itemHeight = MulDiv(29, dpi, 96);
+            return TRUE;
+        }
+        case WM_DRAWITEM: {
+            const auto& row = *reinterpret_cast<DRAWITEMSTRUCT*>(l);
+            if (row.CtlType != ODT_MENU || !row.itemID || row.itemID > ARRAYSIZE(menuItems)) return FALSE;
+            auto box = row.rcItem;
+            auto brush = CreateSolidBrush(row.itemState & ODS_SELECTED ? RGB(10,115,224) : RGB(38,38,40));
+            FillRect(row.hDC, &box, brush);
+            DeleteObject(brush);
+            box.left += (box.bottom-box.top)/3;
+            const auto& entry = menuItems[row.itemID-1];
+            capture_menu::Draw(row.hDC, box, entry.icon);
+            SetBkMode(row.hDC, TRANSPARENT);
+            SetTextColor(row.hDC, RGB(246,246,248));
+            DrawTextW(row.hDC, entry.text, -1, &box, DT_SINGLELINE | DT_VCENTER);
+            return TRUE;
+        }
         case WM_HOTKEY:
             if (w && w <= registered.size() && registered[w-1].action)
                 dispatch(wstring(L"hotkey:") + registered[w-1].action);

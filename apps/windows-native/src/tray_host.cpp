@@ -13,6 +13,8 @@
 #include <string_view>
 #include <cstring>
 
+#include "../../../src/CaptureMenu.h"
+
 namespace ws {
 namespace {
 constexpr UINT TrayEvent = WM_APP + 1;
@@ -66,22 +68,31 @@ struct StartupTrace {
         }
     }
 };
-struct Command { Action action; const wchar_t* label; UINT key; };
-constexpr Command Commands[]{{Action::Region,L"Capture region", '1'},
-    {Action::Fullscreen,L"Capture fullscreen", '2'}, {Action::Record,L"Record screen", '3'},
-    {Action::Ocr,L"Capture text (OCR)", '4'}, {Action::Color,L"Pick screen color", '5'},
-    {Action::Scroll,L"Scrolling capture", '6'},
-    {Action::All,L"All-in-one\u2026", '7'}, {Action::Window,L"Capture window", '8'},
-    {Action::History,L"History\u2026", 0}, {Action::Previous,L"Capture previous region",0},
-    {Action::Measure,L"Measure screen",0},
-    {Action::Settings,L"Settings\u2026", 0}, {Action::Exit,L"Exit", 0},
-    {Action::TogglePins,L"Toggle pin visibility",0}, {Action::ClosePins,L"Close all pins",0},
-    {Action::SelfTimer,L"Fullscreen self-timer",0}, {Action::LoadClipboard,L"Load clipboard image",0}, {Action::PinLast,L"Pin last capture",0}};
+struct Command { Action action; const wchar_t* label; UINT key; const char* glyph; };
+constexpr Command Commands[]{
+    {Action::Region,L"Capture Area",'1',capture_menu::area},
+    {Action::Fullscreen,L"Capture Fullscreen",'2',capture_menu::display},
+    {Action::Record,L"Record Screen",'3',capture_menu::video},
+    {Action::Ocr,L"Capture Text (OCR)",'4',capture_menu::ocr},
+    {Action::Color,L"Color Picker",'5',capture_menu::color},
+    {Action::Scroll,L"Scrolling Capture",'6',capture_menu::scroll},
+    {Action::All,L"All-in-One",'7',capture_menu::reticle},
+    {Action::Window,L"Capture Window",'8',capture_menu::window},
+    {Action::History,L"Capture History",0,capture_menu::history},
+    {Action::Previous,L"Capture Previous Area",0,capture_menu::previous},
+    {Action::Measure,L"Measure",0,capture_menu::ruler},
+    {Action::Settings,L"Settings\u2026",0,capture_menu::gear},
+    {Action::Exit,L"Quit WinShot",0,capture_menu::power},
+    {Action::TogglePins,L"Toggle pin visibility",0,capture_menu::pin},
+    {Action::ClosePins,L"Close all pins",0,capture_menu::pin},
+    {Action::SelfTimer,L"Capture Fullscreen (Self-Timer)",0,capture_menu::timer},
+    {Action::LoadClipboard,L"Load clipboard image",0,capture_menu::clipboard},
+    {Action::PinLast,L"Pin last capture",0,capture_menu::pin}};
 
-constexpr UINT MenuTitle=40;
+constexpr UINT MenuOpen=39,MenuTitle=40;
 constexpr UINT MenuRestoreCapture=41,MenuPinLast=42,MenuPinFile=43,MenuRecentFirst=1000;
 constexpr PCWSTR RecentCommands[]{L"Restore to Quick Access",L"Edit",L"Copy",L"Pin to screen",L"Show in folder"};
-constexpr UINT MenuOrder[]{1,8,2,7,5,10,16,0,3,4,6,0,9,17,11,14,15,12,0,13};
+constexpr UINT MenuOrder[]{7,1,10,2,8,16,6,0,3,4,5,11,0,9,MenuOpen,17,14,15,0,12,13};
 constexpr UINT CommandFromShortcut(UINT index) { return index<11 ? index : index+2; }
 struct UserAcl {
     std::wstring sid;
@@ -253,16 +264,16 @@ struct Tray {
         for (const auto id : MenuOrder) {
             if (!id) AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
             else AppendMenuW(menu,MF_OWNERDRAW,id,nullptr);
-            if (id==9) {
-                wchar_t label[]=L"Restore recently closed capture";
+            if (id==MenuOpen) {
+                wchar_t label[]=L"Restore Last Overlay";
                 const MENUITEMINFOW restore{sizeof(restore),MIIM_ID|MIIM_FTYPE|MIIM_STATE|MIIM_STRING,
                     MFT_OWNERDRAW,UINT(CanRestoreCapture() ? MFS_ENABLED : MFS_DISABLED),MenuRestoreCapture,
                     nullptr,nullptr,nullptr,0,label,0,nullptr};
                 InsertMenuItemW(menu,GetMenuItemCount(menu),TRUE,&restore);
             }
         }
-        InsertMenuW(menu,GetMenuItemCount(menu)-1,MF_BYPOSITION|MF_STRING,MenuPinLast,L"Pin last capture");
-        InsertMenuW(menu,GetMenuItemCount(menu)-1,MF_BYPOSITION|MF_STRING,MenuPinFile,L"Pin image file\u2026");
+        InsertMenuW(menu,GetMenuItemCount(menu)-3,MF_BYPOSITION|MF_OWNERDRAW,MenuPinLast,nullptr);
+        InsertMenuW(menu,GetMenuItemCount(menu)-3,MF_BYPOSITION|MF_OWNERDRAW,MenuPinFile,nullptr);
         return menu;
     }
     UINT TrackMenu(POINT point) {
@@ -286,8 +297,8 @@ struct Tray {
             HMENU root,menu;
             std::vector<HBITMAP> thumbnails;
             ~RecentMenu() {
-                if (const auto count=GetMenuItemCount(root); count>=2 && GetSubMenu(root,count-2)==menu)
-                    RemoveMenu(root,count-2,MF_BYPOSITION);
+                if (const auto count=GetMenuItemCount(root); count>=4 && GetSubMenu(root,count-4)==menu)
+                    RemoveMenu(root,count-4,MF_BYPOSITION);
                 DestroyMenu(menu);
                 for (const auto bitmap : thumbnails) DeleteObject(bitmap);
             }
@@ -325,7 +336,7 @@ struct Tray {
             }
         }
         if (captures.empty()) AppendMenuW(recentMenu,MF_STRING|MF_GRAYED,0,L"No recent captures");
-        InsertMenuW(root,GetMenuItemCount(root)-1,MF_BYPOSITION|MF_POPUP,
+        InsertMenuW(root,GetMenuItemCount(root)-3,MF_BYPOSITION|MF_POPUP,
             reinterpret_cast<UINT_PTR>(recentMenu),L"Recent Captures");
         const auto chosen=TrackPopupMenu(root,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,window,nullptr);
         if (chosen>=MenuRecentFirst) {
@@ -457,6 +468,8 @@ struct Tray {
                 }
                 return;
             }
+            DismissOcrCard();
+            if (action==Action::Ocr || action==Action::All) WarmOcr();
             const auto foreground=GetForegroundWindow();
             const DesktopIcons icons(Settings().hideDesktopIcons);
             if (stale) { desktop.reset(); stale=false; }
@@ -539,10 +552,7 @@ struct Tray {
             case Action::Measure: ShowMeasurement(window,*desktop,selection.start,selection.end); break;
             case Action::Scroll: CaptureScroll(*desktop, window, selection.area); break;
             case Action::Ocr: {
-                if (CopyOcrCapture(window,desktop->Crop(selection.area))) {
-                    PlayShutter(window);
-                    NotifyCapture(window,Settings().notifyOcr,L"Copied recognized text to the clipboard.");
-                } else Error(L"No text or QR code found in the selection.");
+                if (CopyOcrCapture(window,desktop->Crop(selection.area))) PlayShutter(window);
                 break;
             }
             case Action::Copy:
@@ -635,7 +645,7 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
     }
     if (message==WM_MEASUREITEM) {
         auto item=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);
-        if (item->CtlType==ODT_MENU) { item->itemWidth=295; item->itemHeight=29; return TRUE; }
+        if (item->CtlType==ODT_MENU) { item->itemWidth=MulDiv(376,GetDpiForWindow(hwnd),96); item->itemHeight=MulDiv(29,GetDpiForWindow(hwnd),96); return TRUE; }
     }
     if (message==WM_DRAWITEM) {
         const auto& item=*reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
@@ -650,14 +660,21 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             }
             SetBkMode(dc,TRANSPARENT);
             box.left+=13; box.right-=12;
-            if (item.itemID==MenuRestoreCapture) {
+            if (item.itemID==MenuOpen || item.itemID==MenuPinFile || item.itemID==MenuPinLast) {
+                capture_menu::Draw(dc,box,item.itemID==MenuOpen ? capture_menu::photo : capture_menu::pin,
+                    (item.itemState&ODS_DISABLED)!=0);
+                DrawTextW(dc,item.itemID==MenuOpen ? L"Open Image\u2026" :
+                    item.itemID==MenuPinLast ? L"Pin last capture" : L"Pin image file\u2026",-1,&box,DT_VCENTER|DT_SINGLELINE);
+            } else if (item.itemID==MenuRestoreCapture) {
+                capture_menu::Draw(dc,box,capture_menu::restore,(item.itemState&ODS_DISABLED)!=0);
                 if (item.itemState&ODS_DISABLED) SetTextColor(dc,RGB(135,135,137));
-                DrawTextW(dc,L"Restore recently closed capture",-1,&box,DT_VCENTER|DT_SINGLELINE);
+                DrawTextW(dc,L"Restore Last Overlay",-1,&box,DT_VCENTER|DT_SINGLELINE);
             } else if (item.itemID==MenuTitle) {
                 SetTextColor(dc,RGB(190,190,191));
                 DrawTextW(dc,L"WinShot X",-1,&box,DT_VCENTER|DT_SINGLELINE);
             } else if (item.itemID>0 && item.itemID<=std::size(Commands)) {
                 const auto index=item.itemID-1;
+                capture_menu::Draw(dc,box,Commands[index].glyph);
                 DrawTextW(dc,Commands[index].label,-1,&box,DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);
                 const auto shortcut=index<11 ? index : index>=13 ? index-2 : UINT_MAX;
                 if (shortcut<tray->options.shortcuts.size() && tray->hotkeys[shortcut]) {
@@ -683,7 +700,7 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
             catch (...) { tray->Error(L"Could not open the selected recent capture."); }
             PostMessageW(hwnd, WM_NULL, 0, 0);
             if (chosen > 0 && chosen <= std::size(Commands)) tray->Dispatch(Commands[chosen - 1].action);
-            else if (chosen==MenuPinLast || chosen==MenuPinFile) {
+            else if (chosen==MenuPinLast || chosen==MenuPinFile || chosen==MenuOpen) {
                 try {
                     if (!tray->apartment) {
                         Check(RoInitialize(RO_INIT_MULTITHREADED));
@@ -692,9 +709,13 @@ LRESULT CALLBACK TrayProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
                     if (chosen==MenuPinLast) PinLastCapture();
                     else {
                         const auto path=PickLocalFile(hwnd,L"Still images\0*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;*.tiff\0\0");
-                        if (!path.empty()) Pin(DecodeLocalImage(path.c_str()));
+                        if (!path.empty()) {
+                            auto image=DecodeLocalImage(path.c_str());
+                            if (chosen==MenuOpen) Edit(std::move(image));
+                            else Pin(std::move(image));
+                        }
                     }
-                } catch (...) { tray->Error(L"Could not pin the capture."); }
+                } catch (...) { tray->Error(chosen==MenuOpen ? L"Could not open the image." : L"Could not pin the capture."); }
             }
             else if (chosen==MenuRestoreCapture) {
                 try { RestoreCapture(hwnd); }

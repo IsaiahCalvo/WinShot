@@ -1645,7 +1645,6 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
         // mixed-DPI desktop the bar's boxes moved and its type did not.
         private readonly SD.Font _glyphFont;
         private readonly SD.Font _tipFont;
-        private readonly SD.Font _ocrFont;
         private readonly SD.Font _labelFont;
         private readonly SD.Font _fieldFont;
         private readonly List<BarButton> _buttons = new();
@@ -1677,7 +1676,6 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             _owner = owner;
             _glyphFont = ThemePalette.ScaledIconFont(ThemePalette.GlyphActionPt, _u);
             _tipFont = ThemePalette.ScaledUiFont(ThemePalette.TextCaptionPt, _u);
-            _ocrFont = ThemePalette.ScaledUiFont(ThemePalette.GlyphTextPt, _u, SD.FontStyle.Bold);
             _labelFont = ThemePalette.ScaledUiFont(ThemePalette.TextMicroPt, _u);
             _fieldFont = ThemePalette.ScaledUiFont(ThemePalette.TextBodyLgPt, _u);
 
@@ -1696,18 +1694,18 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
                 WF.ControlStyles.UserPaint,
                 true);
 
-            // Mode buttons — icon (or "Aa" for OCR) over a small caption, in reference order.
+            // Mode buttons — icon over a small caption, in reference order.
             // Fullscreen confirms immediately; the rest select a mode that drives SelectedAction.
-            _buttons.Add(new BarButton("Region", "\uEF20", 0, AllInOneAction.Capture, isMode: true));
-            _buttons.Add(new BarButton("Fullscreen", "\uE7F4", -1, AllInOneAction.Capture, isMode: false));
-            _buttons.Add(new BarButton("Window", "\uE7C4", 1, AllInOneAction.Capture, isMode: true));
-            _buttons.Add(new BarButton("Scrolling", "\uE74B", 2, AllInOneAction.Scroll, isMode: true));
-            _buttons.Add(new BarButton("Timer", "\uE916", 3, AllInOneAction.Timer, isMode: true));
-            _buttons.Add(new BarButton("OCR", "Aa", 4, AllInOneAction.Ocr, isMode: true) { IsTextGlyph = true });
-            _buttons.Add(new BarButton("Recording", "\uE714", 5, AllInOneAction.Record, isMode: true));
+            _buttons.Add(new BarButton("Region", "area", 0, AllInOneAction.Capture, isMode: true));
+            _buttons.Add(new BarButton("Fullscreen", "display", -1, AllInOneAction.Capture, isMode: false));
+            _buttons.Add(new BarButton("Window", "window", 1, AllInOneAction.Capture, isMode: true));
+            _buttons.Add(new BarButton("Scrolling", "scroll", 2, AllInOneAction.Scroll, isMode: true));
+            _buttons.Add(new BarButton("Timer", "timer", 3, AllInOneAction.Timer, isMode: true));
+            _buttons.Add(new BarButton("OCR", "ocr", 4, AllInOneAction.Ocr, isMode: true));
+            _buttons.Add(new BarButton("Recording", "video", 5, AllInOneAction.Record, isMode: true));
             // Not a mode: measuring is not something you do to a rectangle, so this one
             // leaves All-In-One the way Fullscreen does, and the measure overlay takes over.
-            _buttons.Add(new BarButton("Measure", "\uED5E", -1, AllInOneAction.Measure, isMode: false));
+            _buttons.Add(new BarButton("Measure", "ruler", -1, AllInOneAction.Measure, isMode: false));
 
             _widthBox = SizeBox();
             _heightBox = SizeBox();
@@ -2139,9 +2137,7 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
 
             SD.Color glyphColor = selected ? SD.Color.White : GlyphColor;
             var glyphRect = new SD.Rectangle(b.Bounds.X, U(GlyphTop), b.Bounds.Width, U(GlyphHeight));
-            WF.TextRenderer.DrawText(g, b.Glyph, b.IsTextGlyph ? _ocrFont : _glyphFont, glyphRect, glyphColor,
-                WF.TextFormatFlags.HorizontalCenter | WF.TextFormatFlags.VerticalCenter |
-                WF.TextFormatFlags.SingleLine | WF.TextFormatFlags.NoPadding);
+            CaptureIcons.Draw(g, b.Glyph, glyphRect, glyphColor);
 
             var labelRect = new SD.Rectangle(b.Bounds.X, U(LabelTop), b.Bounds.Width, U(LabelHeight));
             WF.TextRenderer.DrawText(g, b.Label, _labelFont, labelRect,
@@ -2370,7 +2366,6 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
                 _badgeTween = null;
                 _glyphFont.Dispose();
                 _tipFont.Dispose();
-                _ocrFont.Dispose();
                 _labelFont.Dispose();
                 _fieldFont.Dispose();
                 _toolTip.Dispose();
@@ -2386,7 +2381,6 @@ public sealed partial class FastAllInOneSelectorDialog : WF.Form
             public int Mode { get; } = mode;
             public AllInOneAction Action { get; } = action;
             public bool IsMode { get; } = isMode;
-            public bool IsTextGlyph { get; init; }
             public SD.Rectangle Bounds { get; set; }
         }
 

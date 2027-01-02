@@ -25,6 +25,22 @@ constexpr int ScrollDelta(ScrollWay way, int step) {
     return (way == ScrollWay::Right || way == ScrollWay::Up ? WHEEL_DELTA : -WHEEL_DELTA) * step;
 }
 
+struct WheelPacing {
+    int step=1;
+    UINT delay=96;
+    void Observe(int offset,int viewport,double elapsed) {
+        const int travel=std::abs(offset);
+        if (!travel || elapsed>180 || travel>viewport*.68) {
+            step=std::max(1,step/2);
+            delay=std::min(240u,delay+32);
+        } else {
+            const int safe=std::max(1,viewport*step/(2*travel));
+            step=std::min({step+1,8,safe});
+            delay=std::max(48u,delay-12);
+        }
+    }
+};
+
 class ScrollSession {
     winshot_scroll_handle* value{};
     Image anchor;

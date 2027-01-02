@@ -289,6 +289,8 @@ public static class ScrollingCaptureService
         private int _runningRightBand;
         private int _stitchedFrames;
         private double _pxPerNotch;
+        private readonly ScrollPacing _pacing = new();
+        private int _movement;
         private int _notches = 1; // start with one notch to calibrate px-per-notch
         private int _autoMisses;
         private int _identicalStreak;
@@ -413,6 +415,7 @@ public static class ScrollingCaptureService
                 if (_ct.IsCancellationRequested) break; // Done — finalize with result
 
                 if (!Resume()) break;
+                _movement = 0;
                 long frameStart = Now();
                 SD.Bitmap? frame;
                 if (_scrolledBeforeFrame && _lastFrame != null)
@@ -1429,6 +1432,7 @@ public static class ScrollingCaptureService
         {
             ScrollCalibrationResult calibration = ScrollCalibration.Update(_pxPerNotch,
                 measuredOffset, Math.Max(1, _lastSentNotches), _region.Height, _runningHeader, _runningFooter);
+            _movement = measuredOffset;
             _pxPerNotch = calibration.PixelsPerNotch;
             if (_method == ScrollMethod.PageKey)
             {
@@ -1814,6 +1818,7 @@ public static class ScrollingCaptureService
         {
             ScrollCalibrationResult calibration = ScrollCalibration.Update(_pxPerNotch,
                 measuredOffset, Math.Max(1, _lastSentNotches), _region.Width, _runningLeftBand, _runningRightBand);
+            _movement = measuredOffset;
             _pxPerNotch = calibration.PixelsPerNotch;
             _notches = calibration.Notches;
         }
@@ -1852,6 +1857,10 @@ public static class ScrollingCaptureService
                 : _prevSig is not null;
 
             bool wantAuto = _autoScroll() && hasFrame;
+            if (_scrolledBeforeFrame)
+                _pacing.Observe(_movement, HorizontalAxis
+                    ? _region.Width - _runningLeftBand - _runningRightBand
+                    : _region.Height - _runningHeader - _runningFooter, frameMs);
             // Steer only the input. Keep the original first frame until a real
             // match establishes which way the content moved, including reversals.
             var requested = _controls.Requested;
@@ -1927,7 +1936,7 @@ public static class ScrollingCaptureService
         private void SendScrollStep(bool up, bool singleNotch = false)
         {
             bool horizontal = HorizontalAxis;
-            int notches = singleNotch ? 1 : Math.Min(_notches, _controls.MaxNotches);
+            int notches = singleNotch ? 1 : Math.Min(_pacing.Limit, Math.Min(_notches, _controls.MaxNotches));
             _lastSentNotches = up ? 0 : notches; // dead-reckoning only advances downward
             int sign = horizontal ? 1 : -1;
             if (up) sign = -sign;

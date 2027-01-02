@@ -164,14 +164,6 @@ void RunCardDialog(HWND owner,const std::shared_ptr<std::atomic_bool>& active,au
     }
 }
 
-HWND Control(HWND parent, PCWSTR kind, PCWSTR label, DWORD style, int x, int y, int w, int h, UINT id) {
-    auto control = CreateWindowExW(0, kind, label, WS_CHILD | WS_VISIBLE | style, x, y, w, h,
-        parent, reinterpret_cast<HMENU>(UINT_PTR(id)), GetModuleHandleW(nullptr), nullptr);
-    if (!control) Check(HRESULT_FROM_WIN32(GetLastError()));
-    SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), TRUE);
-    return control;
-}
-
 constexpr UINT OcrId = 14, CloseId = 15, NewColorId = 16, ColorSettingsId = 17, P3Id = 18, RecentId = 30;
 constexpr int CardWidth = 192, CaptureHeight = 120, ColorWidth = 440, ColorHeight = 259;
 constexpr UINT_PTR DismissCardTimer=1;
@@ -678,7 +670,7 @@ struct Card {
             }
         }
         else if (id == OcrId) {
-            if (!CopyOcrCapture(window,image)) MessageBoxW(window,L"No text found in this capture.",L"WinShot X",MB_OK);
+            CopyOcrCapture(window,image);
         } else if (id >= ColorId && id < ColorId+4) CopyText(window, ColorRows(image)[id-ColorId]);
         else if (id >= RecentId && size_t(id-RecentId) < RecentColors().size()) {
             const DWORD rgb = RecentColors()[id-RecentId];
@@ -1232,29 +1224,43 @@ bool WriteFileAtomically(const wchar_t* path, const std::uint8_t* data, size_t s
 struct ScrollWindow {
     HWND window{};
     unsigned command{};
-    winshot_raster preview{};
-    void Refresh(const ScrollSession& session) {
-        winshot_raster next{};
-        if (session.Preview(&next)!=WINSHOT_OK) return;
-        winshot_buffer_free(preview.buffer);
-        preview=next;
-        InvalidateRect(GetDlgItem(window,12),nullptr,FALSE);
+    UINT dpi=96;
+    ScrollWay way=ScrollWay::Down;
+    bool automatic{},paused{},partial{};
+    std::wstring status=L"Scroll to capture";
+    ui::LayeredWindow layer;
+    static constexpr int WidthDip=798,HeightDip=56;
+    static constexpr RECT buttons[]{{233,10,267,46},{271,10,305,46},{309,10,343,46},{347,10,381,46},
+        {391,10,496,46},{504,10,579,46},{587,10,685,46},{693,10,788,46}};
+    int Px(int value) const { return MulDiv(value,dpi,96); }
+    ui::RoundedPanel Panel() const { return {{0,0,Px(WidthDip),Px(HeightDip)},float(Px(16))}; }
+    ui::RoundedFrame Paint() const {
+        const auto panel=Panel();
+        auto& cache=UiGraphics();
+        auto& g=cache.card;
+        const auto pixels=RenderPixels(g,cache.device.Get(),panel.box.right,panel.box.bottom,[&] {
+            g.draw->SetTransform(D2D1::Matrix3x2F::Scale(dpi/96.f,dpi/96.f));
+            g.draw->Clear(ui::Chrome);
+            g.Round({10,11,223,45},17,ui::Field);
+            const auto label=ui::Format(g,13,true,true),arrow=ui::Format(g,18,true);
+            ui::Text(g,status,{16,11,217,45},ui::Format(g,13,true).Get());
+            const PCWSTR titles[]{L"↓",L"↑",L"→",L"←",automatic ? L"Manual" : L"Auto-Scroll",
+                paused ? L"Resume" : L"Pause",partial ? L"Keep partial" : L"Done · Enter",L"Cancel · Esc"};
+            for (unsigned i=0;i<std::size(buttons);++i) {
+                const auto box=FloatBox(buttons[i]);
+                g.Round(box,8,i==6 || i==unsigned(way) ? ui::Primary : ui::Field);
+                ui::Text(g,titles[i],box,i<4 ? arrow.Get() : label.Get());
+            }
+            g.draw->SetTransform(D2D1::Matrix3x2F::Identity());
+        });
+        return ui::RoundFrame(pixels,{&panel,1},ui::ShadowMargin(dpi));
     }
-    void Draw(const DRAWITEMSTRUCT& item) const {
-        const auto& r=item.rcItem;
-        FillRect(item.hDC,&r,GetSysColorBrush(COLOR_WINDOW));
-        if (!preview.buffer.data) return;
-        const double scale=std::min(double(Width(r))/preview.width,double(Height(r))/preview.height);
-        const int w=std::max(1,int(preview.width*scale)), h=std::max(1,int(preview.height*scale));
-        const BITMAPINFO info{{sizeof(BITMAPINFOHEADER),LONG(preview.width),-LONG(preview.height),1,32,BI_RGB}};
-        SetStretchBltMode(item.hDC,HALFTONE);
-        SetBrushOrgEx(item.hDC,0,0,nullptr);
-        StretchDIBits(item.hDC,(Width(r)-w)/2,(Height(r)-h)/2,w,h,0,0,
-            preview.width,preview.height,preview.buffer.data,&info,DIB_RGB_COLORS,SRCCOPY);
-    }
+    void Refresh(const POINT* at=nullptr) { layer.Present(window,Paint(),at); }
     ~ScrollWindow() {
-        if (window) DestroyWindow(window);
-        winshot_buffer_free(preview.buffer);
+        if (window) {
+            UnregisterHotKey(window,1); UnregisterHotKey(window,2);
+            DestroyWindow(window);
+        }
     }
 };
 struct ScrollTarget {
@@ -1294,12 +1300,15 @@ LRESULT CALLBACK ScrollProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
         SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
     auto state = reinterpret_cast<ScrollWindow*>(GetWindowLongPtrW(window, GWLP_USERDATA));
-    if (state && message==WM_DRAWITEM && wp==12) {
-        state->Draw(*reinterpret_cast<const DRAWITEMSTRUCT*>(lp));
-        return TRUE;
+    if (state && message==WM_LBUTTONUP) {
+        const auto margin=ui::ShadowMargin(state->dpi);
+        const POINT point{MulDiv(GET_X_LPARAM(lp)-margin,96,state->dpi),MulDiv(GET_Y_LPARAM(lp)-margin,96,state->dpi)};
+        for (unsigned i=0;i<std::size(state->buttons);++i)
+            if (PtInRect(&state->buttons[i],point)) state->command=10+i;
+        return 0;
     }
-    if (state && (message == WM_COMMAND || message == WM_CLOSE || message == WM_TIMER)) {
-        state->command = message == WM_CLOSE ? 3 : message == WM_TIMER ? 5 : LOWORD(wp);
+    if (state && (message==WM_TIMER || message==WM_CLOSE || message==WM_HOTKEY)) {
+        state->command=message==WM_TIMER ? 5 : message==WM_HOTKEY && wp==1 ? 16 : 17;
         return 0;
     }
     return DefWindowProcW(window, message, wp, lp);
@@ -1845,6 +1854,20 @@ void SaveFlatImage(HWND owner,const Image& image,bool webp,SaveDialogHook hook) 
     SaveFlatImageDialog(owner,image,webp,hook);
 }
 
+#ifdef WINSHOT_USE_RUST_CORE
+void TestScrollHud(PCWSTR report) {
+    ScrollWindow hud;
+    const auto panel=hud.Panel();
+    const DWORD color=0x262628;
+    ui::CheckCornerFrame(hud.Paint(),{&panel,1},{&color,1},ui::ShadowMargin(hud.dpi),report,L"scroll-hud");
+    WheelPacing speed;
+    for (int i=0;i<5;++i) speed.Observe(36*speed.step,600,72);
+    if (speed.step!=6 || speed.delay!=48) Check(E_FAIL);
+    speed.Observe(0,600,500);
+    if (speed.step!=3 || speed.delay<=48) Check(E_FAIL);
+}
+#endif
+
 void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
 #ifdef WINSHOT_USE_RUST_CORE
     const ScrollTarget target{area};
@@ -1864,162 +1887,140 @@ void CaptureScroll(Desktop& desktop, HWND owner, RECT area) {
     MONITORINFO monitor{sizeof(monitor)};
     if (!GetMonitorInfoW(MonitorFromRect(&area,MONITOR_DEFAULTTONEAREST),&monitor)) Check(E_FAIL);
     const auto work=monitor.rcWork;
-    constexpr int width=584,height=182;
-    const auto x=std::max(work.left,std::min(area.left,work.right-width));
-    const auto y=area.bottom+height+8<=work.bottom ? area.bottom+8 : std::max(work.top,area.top-height-8);
-    state.window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, name, L"Scrolling capture", WS_POPUP | WS_CAPTION | WS_SYSMENU,
-        x,y,width,height,owner,nullptr,instance,&state);
-    if (!state.window) Check(HRESULT_FROM_WIN32(GetLastError()));
-    SetAppWindowIcons(state.window);
-    const auto status=Control(state.window,L"STATIC",L"Choose a direction and start, or scroll manually and add a frame.",
-        SS_LEFT,12,10,398,42,10);
-    Control(state.window,L"STATIC",L"Auto direction",SS_LEFT,12,56,110,22,11);
-    const auto selector=Control(state.window,L"COMBOBOX",L"",CBS_DROPDOWNLIST | WS_TABSTOP,128,52,130,136,6);
-    for (auto label : {L"Down",L"Up",L"Right",L"Left"})
-        SendMessageW(selector,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
-    ScrollWay way=ScrollWay::Down;
-    SendMessageW(selector,CB_SETCURSEL,0,0);
-    const auto start=Control(state.window,L"BUTTON",L"Start",BS_PUSHBUTTON,12,95,90,30,4);
-    Control(state.window,L"BUTTON",L"Add frame",BS_PUSHBUTTON,110,95,94,30,1);
-    const auto stop=Control(state.window,L"BUTTON",L"Finish",BS_PUSHBUTTON,212,95,106,30,2);
-    Control(state.window,L"BUTTON",L"Cancel",BS_PUSHBUTTON,326,95,82,30,3);
-    Control(state.window,L"STATIC",L"Scrolling capture preview",SS_OWNERDRAW,420,8,140,120,12);
-    state.Refresh(stitcher);
-    ShowWindow(state.window, SW_SHOWNOACTIVATE);
-    unsigned added=1,still=0,covered=0;
-    int step=1;
-    bool running=false,partial=false;
+    state.window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_LAYERED|WS_EX_NOACTIVATE,
+        name,L"Scrolling capture",WS_POPUP,area.left,area.top,1,1,owner,nullptr,instance,&state);
+    if (!state.window) Check(E_FAIL);
+    state.dpi=std::min(GetDpiForWindow(state.window),UINT(Width(work)*96/(ScrollWindow::WidthDip+26)));
+    const int width=state.Px(ScrollWindow::WidthDip)+2*ui::ShadowMargin(state.dpi);
+    const int height=state.Px(ScrollWindow::HeightDip)+2*ui::ShadowMargin(state.dpi);
+    const POINT at{std::max(work.left,std::min(area.left,work.right-width)),
+        area.bottom+height<=work.bottom ? area.bottom : std::max(work.top,area.top-height)};
+    SetWindowDisplayAffinity(state.window,WDA_EXCLUDEFROMCAPTURE);
+    state.Refresh(&at);
+    ShowWindow(state.window,SW_SHOWNOACTIVATE);
+    state.layer.Follow(state.window);
+    RegisterHotKey(state.window,1,MOD_NOREPEAT,VK_RETURN);
+    RegisterHotKey(state.window,2,MOD_NOREPEAT,VK_ESCAPE);
+    unsigned added=1,still=0;
+    WheelPacing pacing;
+    bool awaiting=false;
+    auto sent=Now();
+    const auto schedule=[&](UINT delay) {
+        if (!SetTimer(state.window,1,delay,nullptr)) Check(E_FAIL);
+    };
     const auto unobstructed=[&](auto read) {
         RECT box{},overlap{};
         const bool hide=GetWindowRect(state.window,&box) && IntersectRect(&overlap,&box,&area);
-        if (hide) ShowWindow(state.window,SW_HIDE);
+        if (hide) { ShowWindow(state.window,SW_HIDE); state.layer.Follow(state.window); }
         auto result=read();
-        if (hide) ShowWindow(state.window,SW_SHOWNOACTIVATE);
+        if (hide) { ShowWindow(state.window,SW_SHOWNOACTIVATE); state.layer.Follow(state.window); }
         return result;
     };
-    const auto pause=[&](PCWSTR text,bool incomplete) {
-        KillTimer(state.window,1);
-        running=false;
-        EnableWindow(selector,TRUE);
-        partial=incomplete;
-        SetWindowTextW(start,L"Start");
-        SetWindowTextW(stop,partial ? L"Keep partial" : L"Finish");
-        SetWindowTextW(status,text);
+    const auto progress=[&](std::wstring message) {
+        if (state.status!=message) { state.status=std::move(message); state.Refresh(); }
     };
-    // Retry the same operation after a short-lived tooltip. A covered read
-    // must not post another wheel message and skip the unseen viewport.
-    bool retryInput=false;
-    const auto waitForPane=[&](bool sending) {
-        if (running && ++covered<=10) {
-            retryInput=sending;
-            SetWindowTextW(status,L"Waiting for the pane to clear...");
-            if (!SetTimer(state.window,1,100,nullptr)) Check(E_FAIL);
-        } else pause(L"Pane covered or moved. Restore it and add a frame, or keep the partial capture.",true);
-    };
+    // Only one wheel gesture can be outstanding. A slow stitch or a covered
+    // pane delays the next gesture, never queues input ahead of a confirmed frame.
     const auto advance=[&] {
-        if (!unobstructed([&]{return target.Clear();})) {
-            waitForPane(true);
+        if (!unobstructed([&]{return target.Clear();}) ||
+            !PostMessageW(target.pane,Sideways(state.way) ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL,
+                MAKEWPARAM(0,ScrollDelta(state.way,pacing.step)),MAKELPARAM(target.center.x,target.center.y))) {
+            progress(L"Waiting for the pane");
+            schedule(120);
             return;
         }
-        retryInput=false;
-        covered=0;
-        if (!PostMessageW(target.pane,
-                Sideways(way) ? WM_MOUSEHWHEEL : WM_MOUSEWHEEL,MAKEWPARAM(0,ScrollDelta(way,step)),
-                MAKELPARAM(target.center.x,target.center.y))) {
-            pause(L"Pane covered or moved. Restore it and add a frame, or keep the partial capture.",true);
-            return;
-        }
-        if (!SetTimer(state.window,1,240,nullptr)) Check(E_FAIL);
+        sent=Now();
+        awaiting=true;
+        schedule(pacing.delay);
     };
+    schedule(32);
     MSG message{};
     int received{};
     while ((received = GetMessageW(&message, nullptr, 0, 0)) > 0) {
         TranslateMessage(&message);
         DispatchMessageW(&message);
-        switch (std::exchange(state.command,0)) {
-        case 6: {
-            const auto index=SendMessageW(selector,CB_GETCURSEL,0,0);
-            if (index==CB_ERR || running) break;
-            const auto selected=static_cast<ScrollWay>(index);
+        const auto command=std::exchange(state.command,0);
+        switch (command) {
+        case 10: case 11: case 12: case 13: {
+            const auto selected=static_cast<ScrollWay>(command-10);
             if (stitcher.Locked() && Sideways(selected)!=stitcher.Horizontal()) {
-                SendMessageW(selector,CB_SETCURSEL,static_cast<WPARAM>(way),0);
-                SetWindowTextW(status,L"Reverse on the same axis, or start a new capture to change axes.");
-            } else if (selected!=way) {
-                way=selected;
-                step=1;
+                progress(L"Keep the same axis");
+                break;
             }
+            if (awaiting) break;
+            state.way=selected;
+            pacing={};
+            state.Refresh();
             break;
         }
-        case 4:
-            if (running) pause(L"Paused. Scroll manually and add a frame, or start again.",partial);
-            else {
-                running=true;
-                EnableWindow(selector,FALSE);
-                still=covered=0;
-                SetWindowTextW(start,L"Pause");
-                SetWindowTextW(status,L"Measuring scroll distance...");
-                advance();
-            }
-            break;
-        case 5:
-            if (!running) break;
-            if (retryInput) {
-                KillTimer(state.window,1);
-                advance();
-                break;
-            }
-            [[fallthrough]];
-        case 1: {
+        case 14: case 15:
             KillTimer(state.window,1);
-            const auto frame=unobstructed([&]{return target.Read(desktop);});
+            if (command==14) { state.automatic=!state.automatic; state.paused=false; }
+            else state.paused=!state.paused;
+            state.status=state.paused ? L"Paused" : state.automatic ? L"Auto-Scroll" : L"Scroll to capture";
+            state.Refresh();
+            if (!state.paused) schedule(20);
+            break;
+        case 5: {
+            KillTimer(state.window,1);
+            if (state.paused) break;
+            auto frame=unobstructed([&]{return target.Read(desktop);});
             if (frame.pixels.empty()) {
-                waitForPane(false);
+                progress(L"Waiting for the pane");
+                schedule(120);
                 break;
             }
-            covered=0;
             int32_t offset{};
-            const auto result=stitcher.Feed(CoreImage(frame),way,running,offset);
+            const auto result=stitcher.Feed(CoreImage(frame),state.way,awaiting,offset);
+            const auto settle=Milliseconds(sent);
             if (result!=WINSHOT_OK) {
-                pause(result==WINSHOT_LIMIT ? L"Capture limit reached. Keep the partial image or cancel." :
-                    L"Tracking lost. Scroll back to overlap the last frame, then click Add frame.",true);
-                step=1;
+                if (result==WINSHOT_AMBIGUOUS && awaiting && settle<480) { schedule(48); break; }
+                state.automatic=awaiting=false;
+                state.partial=true;
+                pacing={};
+                state.paused=result==WINSHOT_LIMIT;
+                progress(state.paused ? L"Capture limit reached" : L"Scroll back to overlap");
+                if (!state.paused) schedule(75);
                 break;
             }
             if (offset) {
-                state.Refresh(stitcher);
                 ++added;
                 still=0;
-                partial=false;
-                SetWindowTextW(stop,L"Finish");
-                SetWindowTextW(status,(std::to_wstring(added)+L" frames. Last movement: "+std::to_wstring(offset)+L" px.").c_str());
-                if (!running) {
-                    way=stitcher.Horizontal() ? (offset>0 ? ScrollWay::Right : ScrollWay::Left)
-                                             : (offset>0 ? ScrollWay::Down : ScrollWay::Up);
-                    SendMessageW(selector,CB_SETCURSEL,static_cast<WPARAM>(way),0);
-                    step=1;
-                } else {
-                    const int length=stitcher.Horizontal() ? Width(area) : Height(area);
-                    step=std::clamp(length*step/(2*abs(offset)),1,4);
+                state.partial=false;
+                if (awaiting) pacing.Observe(offset,stitcher.Horizontal() ? Width(area) : Height(area),settle);
+                else {
+                    state.way=stitcher.Horizontal() ? (offset>0 ? ScrollWay::Right : ScrollWay::Left)
+                                                  : (offset>0 ? ScrollWay::Down : ScrollWay::Up);
+                    pacing={};
                 }
-            } else if (!running) {
-                SetWindowTextW(status,L"No movement. Scroll a little further and add a frame.");
-            } else if (++still>=3) {
-                pause(added>1 ? L"End reached. Finish to use the captured frames." :
-                    L"No movement detected. Scroll manually and click Add frame.",partial);
-            } else step=1;
-            if (running) advance();
+                progress(std::to_wstring(added)+L" frames · "+std::to_wstring(abs(offset))+L" px");
+            } else if (awaiting) {
+                if (settle<470) { schedule(48); break; }
+                pacing.Observe(0,1,settle);
+                if (++still>=3) {
+                    state.automatic=false;
+                    still=0;
+                    progress(L"End reached");
+                }
+            }
+            awaiting=false;
+            if (state.automatic) advance();
+            else schedule(32);
             break;
         }
-        case 2: {
+        case 16: {
             struct Raster { winshot_raster value{}; ~Raster() { winshot_buffer_free(value.buffer); } } raster;
-            if (stitcher.Finish(partial,&raster.value)!=WINSHOT_OK) Check(E_FAIL);
+            if (stitcher.Finish(state.partial,&raster.value)!=WINSHOT_OK) Check(E_FAIL);
             const auto& out=raster.value;
             if (out.stride!=out.width*4ull) Check(E_FAIL);
             ShowWindow(state.window,SW_HIDE);
+            state.layer.Follow(state.window);
+            UnregisterHotKey(state.window,1);
+            UnregisterHotKey(state.window,2);
             FinishScreenshot(owner,{out.width,out.height,{out.buffer.data,out.buffer.data+out.buffer.len}});
             return;
         }
-        case 3: return;
+        case 17: return;
         }
     }
     if (received == 0) PostQuitMessage(static_cast<int>(message.wParam));

@@ -97,7 +97,9 @@ public static partial class OcrService
     /// Builds the OCR engine ahead of the first capture. Creating it is a one-time cost
     /// that otherwise lands on whoever presses the hotkey first.
     /// </summary>
-    public static void Warm() => Task.Run(() =>
+    public static void Warm() => _ = WarmAsync();
+
+    internal static Task WarmAsync() => Task.Run(() =>
     {
         try
         {
@@ -116,7 +118,7 @@ public static partial class OcrService
     /// Throws <see cref="OcrUnavailableException"/> when no OCR language pack
     /// is available and the image contains no barcodes either.
     /// </summary>
-    public static Task<OcrCaptureResult> ExtractAsync(SD.Bitmap bmp, bool joinLines) =>
+    public static Task<OcrCaptureResult> ExtractAsync(SD.Bitmap bmp, bool joinLines, bool detectQr = true) =>
         Task.Run(async () =>
         {
             var total = Stopwatch.StartNew();
@@ -126,7 +128,8 @@ public static partial class OcrService
             long snapshotMs = total.ElapsedMilliseconds;
 
             var step = Stopwatch.StartNew();
-            QrDetection? code = DetectQr(snapshot, out long deepBarcodeMs);
+            long deepBarcodeMs = 0;
+            QrDetection? code = detectQr ? DetectQr(snapshot, out deepBarcodeMs) : null;
             long barcodeMs = step.ElapsedMilliseconds;
             step.Restart();
             List<Reading> detected = engine is null ? [] :

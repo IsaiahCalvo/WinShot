@@ -19,9 +19,10 @@ struct NativeSettings {
     unsigned screenshotCursor{}, imageFormat{}, downscaleHiDpi{}, historyAge{}, recordingRate{}, gifRate{};
     unsigned screenshotBackground{}, backgroundColor{}, backgroundShadow{}, trimWindowShadow{};
     unsigned windowBackground{}, windowPadding{1}, freezeScreen{1}, askForName{};
+    unsigned ocrAutoCopy{1}, ocrShowCard{1}, ocrDismissSeconds{5}, ocrDetectQr{1};
     unsigned notifyOcr{}, notifyCopy{2}, notifySave{2};
     unsigned crosshairMode{}, showCrosshair{1}, showMagnifier{}, adjustSelection{1}, rememberAllInOne{};
-    unsigned measureTolerance{}, historyEnabled{1}, ocrJoin{}, ocrDetectLinks{}, editorTopmost{}, screenshotPin{};
+    unsigned measureTolerance{}, historyEnabled{1}, ocrJoin{}, ocrDetectLinks{1}, editorTopmost{}, screenshotPin{};
     unsigned quickCorner{3}, quickScale{100}, quickDismiss{}, quickDismissSeconds{8};
     unsigned quickSaveImmediately{}, quickDismissAction{}, quickActiveDisplay{1}, quickCloseAfterDrag{};
     unsigned pinCorners{}, pinShadow{}, pinBorder{};

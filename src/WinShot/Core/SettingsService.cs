@@ -130,9 +130,12 @@ public class Settings
     public int RecordingVideoQuality { get; set; } = RecordingOptions.DefaultVideoQuality;
 
     // OCR
+    public bool OcrAutoCopy { get; set; } = true;
+    public bool OcrShowCard { get; set; } = true;
+    public int OcrDismissSeconds { get; set; } = 5;
+    public bool OcrDetectQr { get; set; } = true;
     public bool OcrJoinLines { get; set; } = false;
-    /// <summary>Offer to open a decoded link (a QR code is usually a URL). Cleared by the
-    /// toast's own "Don't detect links" as well as by Settings.</summary>
+    /// <summary>Offer to open a detected web link on the OCR card.</summary>
     public bool OcrDetectLinks { get; set; } = true;
 
     /// <summary>BCP-47 recognizer language, or "auto" to follow the user profile.</summary>

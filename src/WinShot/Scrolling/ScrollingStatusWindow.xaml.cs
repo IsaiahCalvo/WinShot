@@ -35,6 +35,7 @@ public static class ScrollingStatusWindow
         var overlay = new ScrollDimOverlay(screenRegion);
         var preview = new ScrollPreviewPanel(screenRegion);
         var controls = new ScrollControlsBar(screenRegion, presetDirection, reverse);
+        var progress = new LatestProgress(controls, preview);
         using var keyboard = new HotkeyManager();
         controls.StartRequested += () => started.TrySetResult(true);
         controls.AutoScrollToggled += on => Volatile.Write(ref autoFlag[0], on);
@@ -92,7 +93,7 @@ public static class ScrollingStatusWindow
                 screenRegion,
                 presetDirection,
                 () => Volatile.Read(ref autoFlag[0]),
-                text => MarshalStatus(controls, preview, text),
+                progress.Post,
                 hint => MarshalHint(controls, preview, hint),
                 cts.Token, controls.Session,
                 preview.QueueImage,
@@ -135,19 +136,24 @@ public static class ScrollingStatusWindow
         }
     }
 
-    /// <summary>Status arrives on a thread-pool thread; hop to each window's UI thread.</summary>
-    private static void MarshalStatus(ScrollControlsBar controls, ScrollPreviewPanel preview, string text)
+    // The stitcher pulls the current viewport on demand. Like the preview,
+    // status must never build a queue behind a busy UI thread.
+    private sealed class LatestProgress(ScrollControlsBar controls, ScrollPreviewPanel preview)
     {
-        try
+        private string? _pending;
+        internal void Post(string text)
         {
-            if (!controls.IsDisposed && controls.IsHandleCreated)
-                controls.BeginInvoke(new Action(() => controls.SetStatus(text)));
-            if (!preview.IsDisposed && preview.IsHandleCreated)
-                preview.BeginInvoke(new Action(() => preview.SetCaption(text)));
-        }
-        catch
-        {
-            // The capture can end while a status update is in flight; ignore.
+            if (Interlocked.Exchange(ref _pending, text) is not null) return;
+            try
+            {
+                controls.BeginInvoke(new Action(() =>
+                {
+                    if (Interlocked.Exchange(ref _pending, null) is not { } latest) return;
+                    controls.SetStatus(latest);
+                    preview.SetCaption(latest);
+                }));
+            }
+            catch (InvalidOperationException) { /* Closed during dispatch. */ }
         }
     }
 

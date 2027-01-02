@@ -11,6 +11,59 @@ namespace WinShot.Tests;
 public class ScrollingAdversarialTests(ITestOutputHelper output)
 {
     [Fact]
+    public async Task HundredFrameMarathonAndRapidFlickWithBouncePreserveEveryPixel()
+    {
+        using var page = Page(false, 2400);
+        using var marathon = await Manual(page, false, Enumerable.Range(0, 101).Select(i => i * 24).ToArray());
+        EqualPixels(page, marathon);
+        using var flick = await Manual(page, false,
+            [0, 275, 546, 825, 722, 604, 801, 980, 1271, 1490, 1754, 2054, 2300, 2400, 2348, 2400]);
+        EqualPixels(page, flick);
+    }
+
+    [Fact]
+    public async Task SlowStitchSamplesLatestViewportFrom120HzProducer()
+    {
+        // A 120 Hz compositor moves four pixels per presentation. Model an
+        // irregular consumer that stalls for up to eight presentations.
+        const int frames = 360;
+        using var page = Page(false, frames * 4);
+        long clock = 0;
+        int pulls = 0;
+        using var done = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        SD.Bitmap Grab(SD.Rectangle _)
+        {
+            int latest = (int)Math.Min(frames, clock * 120 / 1000);
+            var current = Crop(page, false, latest * 4);
+            clock += ++pulls % 4 == 0 ? 67 : 19;
+            if (latest == frames) done.Cancel();
+            return current;
+        }
+        var controls = new ScrollingCaptureService.Controls { Clock = () => clock, AdvanceTime = ms => clock += ms };
+        using var outputImage = await ScrollingCaptureService.RunControlledAsync(View(false), ScrollDirection.Vertical,
+            () => false, _ => { }, _ => { }, done.Token, controls, frameSource: Grab);
+        Assert.InRange(pulls, 50, frames - 1);
+        Assert.NotNull(outputImage);
+        EqualPixels(page, outputImage);
+    }
+
+    [Fact]
+    public void WheelPacingRampsBackAfterLoadingAndReducesWeakOverlap()
+    {
+        var pacing = new ScrollPacing();
+        Assert.Equal(3, pacing.Limit);
+        for (int i = 4; i <= 8; i++) { pacing.Observe(240, 600, 40); Assert.Equal(i, pacing.Limit); }
+        pacing.Observe(0, 600, 480);
+        Assert.Equal(4, pacing.Limit);
+        pacing.Observe(510, 600, 50);
+        Assert.Equal(2, pacing.Limit);
+        pacing.Observe(100, 600, 200);
+        Assert.Equal(1, pacing.Limit);
+        for (int i = 0; i < 8; i++) pacing.Observe(180, 600, 60);
+        Assert.Equal(8, pacing.Limit);
+    }
+
+    [Fact]
     public async Task DividerlessInspectorWithBottomControlsAndFloatingToggle()
     {
         using var page = Page(false, 960);
@@ -493,7 +546,6 @@ public class ScrollingAdversarialTests(ITestOutputHelper output)
         void Click(string name) => Assert.IsType<WinShot.Core.DarkButton>(
             Assert.Single(bar.Controls.Find("ScrollCapture" + name, true))).PerformClick();
         bar.Show();
-        Click("Auto");
         Assert.Equal(0, starts);
         foreach (string name in new[] { "Down", "Up", "Right", "Left" })
             Assert.True(Assert.Single(bar.Controls.Find("ScrollCapture" + name, true)).Visible);

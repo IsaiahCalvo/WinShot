@@ -167,6 +167,56 @@ public sealed class NativeHostArchitectureTests(ITestOutputHelper output) : IDis
         throw new InvalidOperationException("Missing hidden host window");
     }
 
+    [Fact]
+    public void CaptureParityNativeTrayOpensAllFourGroups()
+    {
+        Build();
+        Configure("Ctrl+Alt+Shift+F22");
+        using var ready = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Ready");
+        using var removed = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".Removed");
+        var host = Launch(StartInfo(Native));
+        Assert.True(ready.WaitOne(15000));
+        var hwnd = HostWindow(host);
+        Assert.True(PostMessage(hwnd, 0x8001, 1, 0x205));
+        nint popup = 0;
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            popup = 0;
+            while ((popup = FindWindowEx(0, popup, "#32768", null)) != 0)
+            {
+                GetWindowThreadProcessId(popup, out int pid);
+                if (pid == host.Id && GetWindowRect(popup, out var area) && area.Bottom - area.Top > 100)
+                    return true;
+            }
+            return false;
+        }, 5000));
+        try
+        {
+            var menu = SendMessageW(popup, 0x01E1, 0, 0); // MN_GETHMENU
+            Assert.Equal(19, GetMenuItemCount(menu));
+            uint[] actions = [1,2,3,4,5,6,7,0,8,9,10,11,0,12,13,14,0,15,16];
+            for (int i = 0; i < actions.Length; ++i)
+                Assert.Equal(actions[i], GetMenuItemID(menu, i));
+            if (Environment.GetEnvironmentVariable("WINSHOT_PARITY_DIR") is { } folder)
+            {
+                Assert.True(GetWindowRect(popup, out var bounds));
+                using var image = new System.Drawing.Bitmap(bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);
+                using var g = System.Drawing.Graphics.FromImage(image);
+                nint dc = g.GetHdc();
+                try { Assert.True(PrintWindow(popup, dc, 0)); }
+                finally { g.ReleaseHdc(dc); }
+                image.Save(Path.Combine(folder, "host.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+        finally { PostMessage(hwnd, 0x1f, 0, 0); }
+        StopHost(host, removed);
+    }
+
+    [DllImport("user32.dll")] private static extern bool PrintWindow(nint hwnd, nint dc, uint flags);
+    [DllImport("user32.dll")] private static extern nint SendMessageW(nint hwnd, uint message, nint w, nint l);
+    [DllImport("user32.dll")] private static extern int GetMenuItemCount(nint menu);
+    [DllImport("user32.dll")] private static extern uint GetMenuItemID(nint menu, int position);
+
     internal static void CheckTrayCallbacks(Process host)
     {
         const uint tray = 0x8001;

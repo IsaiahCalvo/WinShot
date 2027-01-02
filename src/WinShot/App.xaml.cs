@@ -992,54 +992,54 @@ public partial class App : Application
         // Non-clickable header showing the running version — always visible at a glance.
         menu.Items.Add(new WF.ToolStripMenuItem(AppInfo.VersionLabel) { Enabled = false });
         menu.Items.Add(new WF.ToolStripSeparator());
-        menu.Items.Add(Row("Capture region", s.HotkeyCaptureRegion, "capture-area", "\uE7C5"));
-        menu.Items.Add(Row("Capture window", s.HotkeyCaptureWindow, "capture-window", "\uE737"));
-        menu.Items.Add(Row("Capture fullscreen", s.HotkeyCaptureFullscreen, "capture-fullscreen", "\uE740"));
-        menu.Items.Add(Row("Capture previous region", s.HotkeyCapturePrevious, "capture-previous", "\uE72C"));
-        menu.Items.Add(Row("Capture fullscreen (self-timer)", s.HotkeySelfTimer, "self-timer", "\uE916"));
-        menu.Items.Add(Row("All-in-one…", s.HotkeyAllInOne, "all-in-one", "\uE71D"));
-        menu.Items.Add(Row("Measure on screen", s.HotkeyMeasure, "measure", "\uED5E"));
-        menu.Items.Add(Row("Pick screen color", s.HotkeyPickColor, "pick-color", "\uEF3C"));
+        menu.Items.Add(Row("All-in-One", s.HotkeyAllInOne, "all-in-one", "reticle"));
+        menu.Items.Add(Row("Capture Area", s.HotkeyCaptureRegion, "capture-area", "area"));
+        menu.Items.Add(Row("Capture Previous Area", s.HotkeyCapturePrevious, "capture-previous", "previous"));
+        menu.Items.Add(Row("Capture Fullscreen", s.HotkeyCaptureFullscreen, "capture-fullscreen", "display"));
+        menu.Items.Add(Row("Capture Window", s.HotkeyCaptureWindow, "capture-window", "window"));
+        menu.Items.Add(Row("Capture Fullscreen (Self-Timer)", s.HotkeySelfTimer, "self-timer", "timer"));
+        menu.Items.Add(Row("Scrolling Capture", s.HotkeyScrolling, "scrolling", "scroll"));
         var more = new WF.ToolStripMenuItem("More ways to capture") { Tag = "\uE712" };
-        more.DropDownItems.Add(Row("Capture window with background", null, "capture-window-background", "\uE790"));
-        more.DropDownItems.Add(Row("Capture display…", null, "capture-display", "\uE7F4"));
-        more.DropDownItems.Add(Row("Capture region (self-timer)", null, "self-timer-region", "\uE916"));
-        more.DropDownItems.Add(Row("Horizontal scrolling capture", null, "scroll-horizontal", "\uE8AB"));
-        more.DropDownItems.Add(Row("Scrolling capture (upward)", null, "scroll-up", "\uE70E"));
-        more.DropDownItems.Add(Row("Open clipboard image", s.HotkeyLoadClipboard, "clipboard", "\uE77F"));
+        more.DropDownItems.Add(Row("Capture window with background", null, "capture-window-background", "window"));
+        more.DropDownItems.Add(Row("Capture display…", null, "capture-display", "display"));
+        more.DropDownItems.Add(Row("Capture region (self-timer)", null, "self-timer-region", "timer"));
+        more.DropDownItems.Add(Row("Horizontal scrolling capture", null, "scroll-horizontal", "scroll"));
+        more.DropDownItems.Add(Row("Scrolling capture (upward)", null, "scroll-up", "scroll"));
+        more.DropDownItems.Add(Row("Open clipboard image", s.HotkeyLoadClipboard, "clipboard", "clipboard"));
         menu.Items.Add(more);
         menu.Items.Add(new WF.ToolStripSeparator());
-        menu.Items.Add(Row("Record screen", s.HotkeyRecord, "record", "\uE714"));
-        menu.Items.Add(Row("Record display…", null, "record-display", "\uE7F4"));
-        menu.Items.Add(Row("Capture text (OCR)", s.HotkeyOcr, "ocr", "\uE8D2"));
-        menu.Items.Add(Row("Scrolling capture", s.HotkeyScrolling, "scrolling", "\uE8CB"));
+        menu.Items.Add(Row("Record Screen", s.HotkeyRecord, "record", "video"));
+        menu.Items.Add(Row("Capture Text (OCR)", s.HotkeyOcr, "ocr", "ocr"));
+        menu.Items.Add(Row("Color Picker", s.HotkeyPickColor, "pick-color", "color"));
+        menu.Items.Add(Row("Measure", s.HotkeyMeasure, "measure", "ruler"));
+        menu.Items.Add(Row("Record display…", null, "record-display", "display"));
         menu.Items.Add(new WF.ToolStripSeparator());
-        menu.Items.Add(Row("Open image…", null, "open-image", "\uE8E5"));
-        menu.Items.Add(Row("Restore recently closed", null, "restore", "\uE7A7"));
+        menu.Items.Add(Row("Capture History", s.HotkeyHistory, "history", "history"));
+        menu.Items.Add(Row("Open Image…", null, "open-image", "photo"));
+        menu.Items.Add(Row("Restore Last Overlay", null, "restore", "restore"));
         var desktopIcons = Row("Hide desktop icons", null, "desktop-icons", "\uE8B7");
         menu.Items.Add(desktopIcons);
-        var pins = new WF.ToolStripMenuItem("Pins") { Tag = "\uE718" };
-        pins.DropDownItems.Add(Row("Pin an image…", null, "pin-file"));
-        pins.DropDownItems.Add(Row("Pin last screenshot", s.HotkeyPinLast, "pin-last"));
-        pins.DropDownItems.Add(Row("Toggle pins visibility", s.HotkeyPinToggleVisibility, "pins-toggle"));
-        pins.DropDownItems.Add(Row("Close all pins", s.HotkeyPinCloseAll, "pins-close"));
-        pins.DropDownItems.Add(Row("Unlock pinned windows", null, "pins-unlock"));
+        var pins = new WF.ToolStripMenuItem("Pins") { Tag = "pin" };
+        pins.DropDownItems.Add(Row("Pin an image…", null, "pin-file", "photo"));
+        pins.DropDownItems.Add(Row("Pin last screenshot", s.HotkeyPinLast, "pin-last", "pin"));
+        pins.DropDownItems.Add(Row("Toggle pins visibility", s.HotkeyPinToggleVisibility, "pins-toggle", "pin"));
+        pins.DropDownItems.Add(Row("Close all pins", s.HotkeyPinCloseAll, "pins-close", "pin"));
+        pins.DropDownItems.Add(Row("Unlock pinned windows", null, "pins-unlock", "pin"));
         menu.Items.Add(pins);
-        var recents = new WF.ToolStripMenuItem("Recent captures") { Tag = "\uE81C" };
+        var recents = new WF.ToolStripMenuItem("Recent captures") { Tag = "history" };
         menu.Items.Add(recents);
-        var recentColors = new WF.ToolStripMenuItem("Recent colors") { Tag = "\uEF3C" };
+        var recentColors = new WF.ToolStripMenuItem("Recent colors") { Tag = "color" };
         menu.Items.Add(recentColors);
         menu.Items.Add(new WF.ToolStripSeparator());
-        menu.Items.Add(Row("History…", s.HotkeyHistory, "history"));
-        menu.Items.Add(Row("Settings…", null, "settings"));
+        menu.Items.Add(Row("Settings…", null, "settings", "gear"));
         menu.Items.Add(new WF.ToolStripSeparator());
         // Dynamic "Update available" item — hidden until a check finds a newer release.
-        var update = Row("Install update", null, "install-update");
+        var update = Row("Install update", null, "install-update", "previous");
         update.Visible = false;
         menu.Items.Add(update);
-        menu.Items.Add(Row("Check for updates…", null, "check-updates"));
-        menu.Items.Add(Row("About WinShot…", null, "about"));
-        menu.Items.Add(Row("Exit", null, "exit"));
+        menu.Items.Add(Row("Check for updates…", null, "check-updates", "previous"));
+        menu.Items.Add(Row("About WinShot…", null, "about", "info"));
+        menu.Items.Add(Row("Quit WinShot", null, "exit", "power"));
         return new TrayMenuParts(menu, desktopIcons, recents, update, recentColors);
     }
 
@@ -1233,6 +1233,11 @@ public partial class App : Application
             using (var g = SD.Graphics.FromImage(bmp))
             {
                 g.Clear(SD.Color.Transparent);
+                if (glyph.Length > 1)
+                {
+                    CaptureIcons.Draw(g, glyph, new SD.Rectangle(0, 0, size, size), ThemePalette.TextPrimary);
+                    return MenuGlyphCache[(glyph, dpi)] = bmp;
+                }
                 // AntiAliasGridFit, not ClearType: subpixel AA needs an opaque ground to
                 // blend against, and this bitmap is transparent — the glyph edges would come
                 // back colour-fringed with partial alpha. It is also the only text rendering
@@ -1367,6 +1372,7 @@ public partial class App : Application
             case "record-display": RecordDisplayFlow(); break;
             case "history": OpenHistory(); break;
             case "settings": OpenSettings(); break;
+            case "open-image": OpenImageFileFlow(); break;
             case "restore-last": RestoreLastFlow(); break;
             case "exit": Shutdown(); break;
         }
@@ -1551,6 +1557,7 @@ public partial class App : Application
         _captureInProgress = true;
         try
         {
+            _ocrCard?.Close();
             await body();
         }
         catch (Exception ex)
@@ -1927,6 +1934,7 @@ public partial class App : Application
     private void AllInOneFlow() => RunCaptureFlow(
         "All-in-one capture failed", "Capture failed", async () =>
         {
+            OcrService.Warm();
             AllInOneAction action;
             IntPtr selectedWindow;
             SD.Rectangle regionPx;
@@ -2823,39 +2831,18 @@ public partial class App : Application
                 await RunOcrToClipboard(crop, anchor);
         });
 
+    private OcrResultCard? _ocrCard;
+
     private async Task RunOcrToClipboard(
         SD.Bitmap bmp,
         SD.Point? anchor = null,
         FastQuickActionsWindow? card = null)
     {
         OcrCaptureResult result;
-        ToastWindow? working = null;
         try
         {
             var sw = Stopwatch.StartNew();
-            // OcrUnavailableException is the one exception in this flow whose message is
-            // written for the user, so it is the one allowed on screen verbatim. Catching
-            // InvalidOperationException instead caught the type and not the message: any
-            // framework InvalidOperationException from the SoftwareBitmap/GDI+ work inside
-            // ExtractAsync reached the user as raw exception text.
-            Task<OcrCaptureResult> extraction = OcrService.ExtractAsync(bmp, _settings.Current.OcrJoinLines);
-
-            // The selector is already gone and the result toast is not up yet, so a slow read
-            // used to happen against a completely unchanged screen. Only a read the user
-            // would actually notice is announced: a warm engine on a small crop finishes
-            // inside the delay and says nothing at all.
-            if (await Task.WhenAny(extraction, Task.Delay(WorkingIndicatorDelayMs)) != extraction)
-            {
-                // Sticky, not holdLong: a read slow enough to have earned an indicator can
-                // outlive 4.5 s (a cold engine on a big crop), and counting down would put
-                // the screen back to saying nothing with the work still in flight. Every
-                // exit below either closes this toast or replaces it with the result.
-                working = ShowOcrToast("Reading text", "Working on the selection.",
-                    anchor ?? CardAnchor(card), onOpen: null, ToastSeverity.Info,
-                    extras: new ToastExtras { Sticky = true });
-            }
-
-            result = await extraction;
+            result = await OcrService.ExtractAsync(bmp, _settings.Current.OcrJoinLines, _settings.Current.OcrDetectQr);
             LogPerf("ocr extract", sw);
         }
         catch (OcrUnavailableException ex)
@@ -2865,140 +2852,46 @@ public partial class App : Application
             return;
         }
 
-        try
+        var settings = _settings.Current;
+        var text = OcrClipboardFormatter.Build(result)?.ClipboardText ?? "";
+        bool copied = false;
+        if (settings.OcrAutoCopy && text.Length != 0)
         {
-            OcrClipboardPayload? payload = OcrClipboardFormatter.Build(result);
-            if (payload is null)
+            try
             {
-                if (card is not null)
-                {
-                    // The card's status flash is the feedback here, so nothing replaces the
-                    // working toast; close it rather than leave it dwelling over the answer.
-                    CloseWorkingToast(working);
-                    card.FlashStatus("No text found");
-                }
-                // A toast result replaces the working one; a null return means the toast could
-                // not be built and the shell balloon answered instead, so nothing replaced it
-                // and it would dwell for its full 30 s backstop over an answer already given.
-                else if (ShowOcrToast(
-                             "Nothing found", "No text or codes in the selection.", anchor,
-                             onOpen: null, ToastSeverity.Info, holdLong: true) is null)
-                    CloseWorkingToast(working);
-                return;
-            }
-
-            await CaptureService.SetTextToClipboardAsync(payload.ClipboardText);
-            Action? open = BuildOpenAction(payload.ClipboardText);
-            if (card is not null && open is null)
-            {
-                // "Text copied" was hard-coded here, so a QR code run from the card was
-                // announced as text. The formatter already knows which it was.
-                CloseWorkingToast(working);
-                card.FlashStatus(payload.BalloonTitle);
-            }
-            else
-            {
-                // A decoded link is a decision, not a confirmation: the card's status flash
-                // has nowhere to put an Open button, so the toast comes up over the card.
-                if (ShowOcrToast(payload.BalloonTitle, payload.Preview,
-                        anchor ?? CardAnchor(card), open,
-                        extras: open is not null ? LinkExtras() : LineBreakExtras(result)) is null)
-                    CloseWorkingToast(working);
-            }
-        }
-        catch (ExternalException ex)
-        {
-            // ExternalException, not COMException: SetTextToClipboardAsync gives up with a
-            // BARE ExternalException (CaptureService's own comment says why), and COMException
-            // derives FROM it — so the narrower catch missed the one failure it was written
-            // for and the user was told "OCR failed" for a busy clipboard.
-            Log.Info($"OCR clipboard copy skipped: {ex.Message}");
-            // One condition reads one way across surfaces: this used to name the state
-            // ("the clipboard is busy") without saying what to do about it, while every
-            // other copy path said to try again in a moment.
-            CloseWorkingToast(working);
-            ShowBalloon("Copy failed", FriendlyError.For(ex), ToastSeverity.Error);
-        }
-    }
-
-    /// <summary>How long a read has to run before it is worth telling the user it is
-    /// running. Under this, the result lands before an indicator could be read.</summary>
-    private const int WorkingIndicatorDelayMs = 220;
-
-    /// <summary>Takes the working state down when the result is not itself a toast (the card
-    /// paths). A toast result replaces it on its own -- that is what showing one does.</summary>
-    private static void CloseWorkingToast(ToastWindow? working)
-    {
-        if (working is null || working.IsDisposed) return;
-        try { working.Close(); }
-        catch (Exception ex) { Log.Error("Could not close the OCR working toast (non-fatal)", ex); }
-    }
-
-    /// <summary>
-    /// Opening a link is a decision, so the toast waits for one: an explicit Don't open
-    /// beside Open link, and a checkbox that stops the offer for good. It used to be a 4.5 s
-    /// window with no way to decline and no way to say "stop asking".
-    ///
-    /// Declared deviation from §4.6, whose Fix column names the decline button "Dismiss":
-    /// against a primary reading "Open link", "Don't open" says what declining does instead of
-    /// naming the gesture, which is the sentence-case, consequence-phrased copy the rubric asks
-    /// for. The behaviour the Fix column specifies -- a real second answer, not just a timeout
-    /// -- is unchanged.
-    /// </summary>
-    private ToastExtras LinkExtras() => new()
-    {
-        Sticky = true,
-        SecondaryText = "Don't open",
-        CheckboxText = "Don't detect links",
-        CheckboxChanged = dontDetect =>
-        {
-            _settings.Current.OcrDetectLinks = !dontDetect;
-            // Quietly: Save() raises Changed, which unregisters and re-registers all eleven
-            // global hotkeys. A tick on a toast checkbox must not risk "Some hotkeys
-            // unavailable" because another app grabbed a gesture in the gap, and nothing
-            // subscribes to OcrDetectLinks anyway.
-            _settings.SaveQuietly();
-        },
-    };
-
-    /// <summary>
-    /// Line joining is a preference you can only judge after seeing the text, so the toast
-    /// offers the other answer in place and re-copies. The formatter is pure and takes the
-    /// flag as an argument, so this is the same call with it flipped.
-    /// </summary>
-    private ToastExtras? LineBreakExtras(OcrCaptureResult result)
-    {
-        // Nothing to join: one line either way, and a button that does nothing is worse
-        // than no button.
-        if (result.Lines.Count < 2) return null;
-
-        bool joined = _settings.Current.OcrJoinLines;
-        return new ToastExtras
-        {
-            ToggleText = joined ? "Add breaks" : "Cut breaks",
-            Toggle = async () =>
-            {
-                joined = !joined;
-                // Awaited, and through the same Combine the original copy used: a discarded
-                // Task hid a busy clipboard behind a button that relabelled itself anyway,
-                // and reformatting the text alone dropped any decoded code from underneath it.
-                string text = OcrClipboardFormatter.Combine(
-                    OcrTextFormatter.Format(result.Lines, joined), result.QrCodes);
                 await CaptureService.SetTextToClipboardAsync(text);
-                return joined ? "Add breaks" : "Cut breaks";
-            },
-        };
+                copied = true;
+            }
+            catch (ExternalException ex)
+            {
+                Log.Info($"OCR clipboard busy: {ex.Message}");
+                if (!settings.OcrShowCard) ShowBalloon("Copy failed", FriendlyError.For(ex), ToastSeverity.Error);
+            }
+        }
+        _ocrCard?.Close();
+        if (settings.OcrShowCard)
+        {
+            var popup = new OcrResultCard(text, copied, settings.OcrDismissSeconds,
+                value => CaptureService.SetTextToClipboardAsync(value), BuildOpenAction(text));
+            _ocrCard = popup;
+            popup.Closed += (_, _) => { if (_ocrCard == popup) _ocrCard = null; };
+            popup.ShowAt(anchor ?? CardAnchor(card) ?? WF.Cursor.Position);
+        }
+        else
+        {
+            string title = OcrResultCard.TitleFor(text, copied);
+            switch (NotificationStyle.For(NotifiedAction.Ocr, settings))
+            {
+                case NotificationStyle.InApp when card is { IsDisposed: false }:
+                    card.FlashStatus(title);
+                    break;
+                case NotificationStyle.System:
+                    NotifyAction(NotifiedAction.Ocr, title, "", anchor, null, ToastSeverity.Info);
+                    break;
+            }
+        }
     }
 
-    /// <summary>
-    /// The top edge of the quick-actions card, so a toast raised from the card path lands
-    /// over the capture it is about instead of in the tray corner. The card's midpoint would
-    /// be wrong: ToastWindow places an anchored toast with its *bottom* just above the anchor,
-    /// so anchoring to the centre parks a TopMost window across the card's upper band -- and a
-    /// sticky link toast would sit there until clicked, hiding the thumbnail and swallowing
-    /// the first click aimed at Copy or Edit. That is the overlap
-    /// <see cref="ToastWindow.CornerPlacement"/> exists to prevent.
-    /// </summary>
     private static SD.Point? CardAnchor(FastQuickActionsWindow? card)
     {
         if (card is null || card.IsDisposed) return null;
@@ -3014,14 +2907,6 @@ public partial class App : Application
             return null;
         return () => Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
     }
-
-    /// <summary>Severity is per-call: "Nothing found" is not a success, and a checkmark on it
-    /// reads as "it worked".</summary>
-    private ToastWindow? ShowOcrToast(
-        string title, string preview, SD.Point? anchor, Action? onOpen,
-        ToastSeverity severity = ToastSeverity.Success, bool holdLong = false,
-        ToastExtras? extras = null) =>
-        NotifyAction(NotifiedAction.Ocr, title, preview, anchor, onOpen, severity, holdLong, extras: extras);
 
     private void ScrollingFlow(ScrollDirection? direction = null, bool reverse = false) => RunCaptureFlow(
         "Scrolling capture failed", "Scrolling capture failed", async () =>

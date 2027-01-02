@@ -914,6 +914,10 @@ int SelfTest(const wchar_t* report, const wchar_t* video) {
         {"antialiased_quick_access_and_color_picker",ui::TestCardCorners},
         {"antialiased_recorder_setup_and_live_pill",ui::TestHudCorners},
         {"app_icon_resource_16_32_48_256",[](ID3D11Device*,PCWSTR){ TestAppIcon(); }},
+#ifdef WINSHOT_USE_RUST_CORE
+        {"adaptive_scroll_hud",[](ID3D11Device*,PCWSTR report){ TestScrollHud(report); }},
+#endif
+        {"ocr_result_card",[](ID3D11Device*,PCWSTR report){ TestResultCard(report); }},
         {"settings_v2_general",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,0,report); }},
         {"settings_v2_shortcuts",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,1,report); }},
         {"settings_v2_quick_access",[](ID3D11Device* device,PCWSTR report){ TestSettingsPage(device,2,report); }},

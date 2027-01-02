@@ -83,6 +83,9 @@ public class SettingsRenderHarness
                 SelectAndRender(win, list, 4, outDir, "screenshots.png");
                 SelectAndRender(win, list, 5, outDir, "annotate.png");
                 SelectAndRender(win, list, 6, outDir, "advanced.png");
+                ((ScrollViewer)win.FindName("SectionAdvanced")).ScrollToBottom();
+                Pump();
+                RenderToPng(win, Path.Combine(outDir, "ocr-settings.png"), dpi: 96);
                 SelectAndRender(win, list, 7, outDir, "about.png");
 
                 win.Close();

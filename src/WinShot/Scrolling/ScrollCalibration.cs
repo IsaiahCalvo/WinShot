@@ -43,3 +43,17 @@ internal static class ScrollCalibration
             maxSafeMovement, pixelsPerNotch * notches, canPreserveOverlap);
     }
 }
+
+/// Limits the calibrated wheel burst while a page is still catching up.
+/// The overlap limit always wins, including a zero (no safe movement).
+internal sealed class ScrollPacing
+{
+    internal int Limit { get; private set; } = 3;
+    internal void Observe(int displacement, int movingLength, long settleMs)
+    {
+        if (settleMs > 160 || displacement <= 0 || displacement > movingLength * .68)
+            Limit = Math.Max(1, (Limit + 1) / 2);
+        else if (displacement >= movingLength * .03 && settleMs <= 100)
+            Limit = Math.Min(8, Limit + 1);
+    }
+}

@@ -301,7 +301,6 @@ public sealed class ScrollControlsBar : WF.Form
     private string _progress = "Scroll to begin";
     private readonly DarkButton _done;
     private readonly DarkButton _pause;
-    private readonly DarkButton _speed;
     internal ScrollingCaptureService.Controls Session { get; } = new();
     private readonly SD.Rectangle _region;
     private bool _started;
@@ -372,30 +371,28 @@ public sealed class ScrollControlsBar : WF.Form
             AutoSizeMode = WF.AutoSizeMode.GrowAndShrink,
             WrapContents = false,
             Anchor = WF.AnchorStyles.None,
-            Margin = new WF.Padding(0, S(8), 0, 0),
-            Visible = false,
+            Margin = new WF.Padding(S(4), 0, 0, 0),
+            Visible = _preset == ScrollHeading.Detect,
         };
         foreach (var (heading, arrow) in new[] { (ScrollHeading.Down, "↓"), (ScrollHeading.Up, "↑"),
                      (ScrollHeading.Right, "→"), (ScrollHeading.Left, "←") })
         {
-            var button = MakeButton($"{arrow} {heading}", $"ScrollCapture{heading}",
+            var button = MakeButton(arrow, $"ScrollCapture{heading}",
                 $"Auto-scroll {heading}", "Start automatic scrolling in this direction.",
                 ThemePalette.SurfaceAlt, ThemePalette.TextPrimary);
+            button.Font = ThemePalette.ScaledUiFont(13, _scale, SD.FontStyle.Bold);
+            button.Padding = new WF.Padding(S(6), 0, S(6), 0);
+            button.Margin = new WF.Padding(S(3), 0, 0, 0);
             button.Click += (_, _) =>
             {
                 if (Session.Detected != ScrollHeading.Detect) return;
                 Session.Requested = heading;
-                ToggleAuto();
+                if (!_autoOn) ToggleAuto();
+                UpdateAutoLabel();
             };
             _directions.Controls.Add(button);
         }
-        _auto.Click += (_, _) =>
-        {
-            if (!_autoOn && _preset == ScrollHeading.Detect && Session.Detected == ScrollHeading.Detect)
-                _directions.Visible = !_directions.Visible;
-            else
-                ToggleAuto();
-        };
+        _auto.Click += (_, _) => ToggleAuto();
         UpdateAutoLabel();
 
         // AccentDeep, not Accent: these two carry a WHITE label, and white on the raw accent is
@@ -410,44 +407,31 @@ public sealed class ScrollControlsBar : WF.Form
             ThemePalette.SurfaceAlt, ThemePalette.TextPrimary);
         _pause.Visible = false;
         _pause.Click += (_, _) => PerformAction(ScrollChromeAction.Pause);
-        _speed = MakeButton("Fast", "ScrollCaptureSpeed", "Automatic scroll speed",
-            "Cycle the maximum wheel step between fast, slow and medium.",
-            ThemePalette.SurfaceAlt, ThemePalette.TextPrimary);
-        _speed.Visible = false;
-        _speed.Click += (_, _) =>
-        {
-            Session.MaxNotches = Session.MaxNotches switch { 8 => 1, 1 => 3, _ => 8 };
-            _speed.Text = Session.MaxNotches switch { 1 => "Slow", 3 => "Medium", _ => "Fast" };
-        };
         _done = MakeButton("Done · Enter", "ScrollCaptureDone", "Finish scrolling capture",
             "Keep the captured result. Keyboard shortcut: Enter or Alt+D.",
             ThemePalette.AccentDeep, SD.Color.White);
         _done.Visible = false;
         _done.Click += (_, _) => PerformAction(ScrollChromeAction.Done);
 
-        // Leave room for the widest live labels (Auto-Scroll Right,
-        // Medium, Resume) even on a narrow or high-DPI display.
-        bool compact = targetScreen.Width < S(960);
+        bool compact = targetScreen.Width < S(1010);
         var table = new WF.TableLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = WF.AutoSizeMode.GrowAndShrink,
             ColumnCount = 7,
-            RowCount = compact ? 3 : 2,
+            RowCount = compact ? 2 : 1,
             Dock = WF.DockStyle.Fill,
             BackColor = ThemePalette.Elevated,
         };
         table.Controls.Add(_status, 0, 0);
         if (compact) table.SetColumnSpan(_status, table.ColumnCount);
         int row = compact ? 1 : 0;
-        table.Controls.Add(_auto, 1, row);
-        table.Controls.Add(_start, 2, row);
-        table.Controls.Add(_speed, 3, row);
+        table.Controls.Add(_auto, 2, row);
+        table.Controls.Add(_start, 3, row);
+        table.Controls.Add(_directions, 1, row);
         table.Controls.Add(_pause, 4, row);
         table.Controls.Add(_done, 5, row);
         table.Controls.Add(cancel, 6, row);
-        table.Controls.Add(_directions, 0, row + 1);
-        table.SetColumnSpan(_directions, table.ColumnCount);
 
         Controls.Add(table);
         AutoSize = true;
@@ -510,9 +494,8 @@ public sealed class ScrollControlsBar : WF.Form
     {
         if (_started) return;
         _started = true;
-        _directions.Visible = false;
         _start.Visible = false;
-        _done.Visible = _pause.Visible = _speed.Visible = true;
+        _done.Visible = _pause.Visible = true;
         RevealCaptureControls();
         StartRequested?.Invoke();
     }
@@ -571,20 +554,25 @@ public sealed class ScrollControlsBar : WF.Form
     {
         _shownHeading = Session.Detected;
         var heading = _shownHeading != ScrollHeading.Detect ? _shownHeading : _preset;
-        _auto.Text = _autoOn ? "Manual" : heading == ScrollHeading.Detect ? "Auto-Scroll ▾" : $"Auto-Scroll {heading}";
-        _auto.AccessibleName = _autoOn ? "Switch to manual scrolling" :
-            heading == ScrollHeading.Detect ? "Choose automatic scroll direction" : _auto.Text;
+        _auto.Text = _autoOn ? "Manual" : "Auto-Scroll";
+        _auto.AccessibleName = _autoOn ? "Switch to manual scrolling" : "Start automatic scrolling";
+        foreach (DarkButton button in _directions.Controls)
+        {
+            var selected = heading == ScrollHeading.Detect ? Session.Requested : heading;
+            button.FillColor = button.Name == $"ScrollCapture{selected}" ? ThemePalette.AccentDeep : ThemePalette.SurfaceAlt;
+            button.Enabled = heading == ScrollHeading.Detect || button.Name == $"ScrollCapture{heading}";
+            button.Invalidate();
+        }
     }
 
     private void ToggleAuto()
     {
-        _directions.Visible = false;
         _autoOn = !_autoOn;
         UpdateAutoLabel();
         if (_autoOn && !_started)
             Start();
         AutoScrollToggled?.Invoke(_autoOn);
-        if (!_autoOn) Session.Requested = ScrollHeading.Detect;
+
     }
 
     /// <summary>Runs a scoped keyboard command without activating the controls window.</summary>
@@ -624,7 +612,6 @@ public sealed class ScrollControlsBar : WF.Form
         _progress = text;
         if (Session.Detected != ScrollHeading.Detect && Session.Detected != _shownHeading)
         {
-            _directions.Visible = false;
             UpdateAutoLabel();
         }
         if (_hint != ScrollHint.None && !Session.Paused)

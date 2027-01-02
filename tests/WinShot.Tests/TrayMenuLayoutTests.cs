@@ -18,6 +18,44 @@ public class TrayMenuLayoutTests
         "pins-unlock", "install-update", "check-updates", "about", "exit",
     };
 
+    [Theory]
+    [InlineData(96)]
+    [InlineData(144)]
+    [InlineData(192)]
+    public void CaptureParityUsesDistinctVisiblePaths(int dpi)
+    {
+        using var menu = WinShot.App.BuildTrayMenu(new Settings(), _ => () => { }).Menu;
+        WinShot.App.ScaleMenuGlyphs(menu, dpi);
+        var expected = new Dictionary<string, string>
+        {
+            ["All-in-One"]="reticle", ["Capture Area"]="area", ["Capture Previous Area"]="previous",
+            ["Capture Fullscreen"]="display", ["Capture Window"]="window", ["Capture Fullscreen (Self-Timer)"]="timer",
+            ["Scrolling Capture"]="scroll", ["Record Screen"]="video", ["Capture Text (OCR)"]="ocr",
+            ["Color Picker"]="color", ["Measure"]="ruler", ["Capture History"]="history", ["Open Image…"]="photo",
+            ["Restore Last Overlay"]="restore", ["Settings…"]="gear", ["Quit WinShot"]="power"
+        };
+        var images = new HashSet<string>();
+        foreach (var (title, key) in expected)
+        {
+            var row = menu.Items.OfType<WF.ToolStripMenuItem>().Single(item => item.Text == title);
+            Assert.Equal(key, row.Tag);
+            var icon = Assert.IsType<System.Drawing.Bitmap>(row.Image);
+            var mask = (from x in Enumerable.Range(0, icon.Width) from y in Enumerable.Range(0, icon.Height)
+                        select icon.GetPixel(x, y).A).ToArray();
+            Assert.True(mask.Count(alpha => alpha > 80) >= 20, title);
+            Assert.True(images.Add(Convert.ToBase64String(mask)), title);
+        }
+        if (dpi == 96 && Environment.GetEnvironmentVariable("WINSHOT_PARITY_DIR") is { } dir)
+        {
+            menu.Show(10, 10);
+            WF.Application.DoEvents();
+            using var bitmap = new System.Drawing.Bitmap(menu.Width, menu.Height);
+            menu.DrawToBitmap(bitmap, menu.ClientRectangle);
+            bitmap.Save(System.IO.Path.Combine(dir, "tray.png"));
+            menu.Close();
+        }
+    }
+
     [Fact]
     public void EveryRowKeepsItsAction()
     {
@@ -54,8 +92,8 @@ public class TrayMenuLayoutTests
         // separator, 25 rows and 6 separators is 604: room to spare.
         Assert.InRange(rows, 1, 25);
         Assert.InRange(separators, 1, 6);
-        Assert.Contains(menu.Items.OfType<WF.ToolStripMenuItem>(), i => i.Text == "History…");
-        Assert.Contains(menu.Items.OfType<WF.ToolStripMenuItem>(), i => i.Text == "Exit");
+        Assert.Contains(menu.Items.OfType<WF.ToolStripMenuItem>(), i => i.Text == "Capture History");
+        Assert.Contains(menu.Items.OfType<WF.ToolStripMenuItem>(), i => i.Text == "Quit WinShot");
     }
 
     [Fact]

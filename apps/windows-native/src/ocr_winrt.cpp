@@ -11,12 +11,22 @@
 #include <cwctype>
 #include <shellapi.h>
 #include "rust_core.hpp"
+#include "chrome.hpp"
+#include "layered_ui.hpp"
+#include <mutex>
+#include <windowsx.h>
+#include <future>
 
 namespace ws {
 namespace {
 using namespace winrt::Windows::Media::Ocr;
 using namespace winrt::Windows::Graphics::Imaging;
 OcrEngine CreateEngine(std::wstring_view language) {
+    static std::mutex gate;
+    static OcrEngine cached{nullptr};
+    static std::wstring tag;
+    std::lock_guard lock(gate);
+    if (cached && tag==language) return cached;
     auto engine=language.empty() ? OcrEngine::TryCreateFromUserProfileLanguages() :
         OcrEngine::TryCreateFromLanguage(winrt::Windows::Globalization::Language(language));
     if (!engine && !language.empty()) Check(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
@@ -26,8 +36,23 @@ OcrEngine CreateEngine(std::wstring_view language) {
         engine = OcrEngine::TryCreateFromLanguage(languages.GetAt(0));
     }
     if (!engine) Check(E_FAIL);
+    tag=language;
+    cached=engine;
     return engine;
 }
+}
+void WarmOcr() {
+    // The selector never waits for language-pack initialization. Recognition
+    // joins the same cache under the lock if the selection finishes first.
+    try {
+        static std::future<void> task;
+        if (task.valid() && task.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return;
+        task=std::async(std::launch::async,[tag=Settings().ocrLanguage] {
+            if (FAILED(RoInitialize(RO_INIT_MULTITHREADED))) return;
+            try { CreateEngine(tag); } catch (...) { /* Report errors on the actual read. */ }
+            RoUninitialize();
+        });
+    } catch (...) { /* Thread creation is optional. */ }
 }
 std::vector<OcrWord> ReadOcrWords(const Image& crop,std::wstring_view language) {
     const auto engine=CreateEngine(language);
@@ -136,24 +161,20 @@ static HMENU OcrLinkMenu(const std::vector<std::wstring_view>& links) {
     }
     return menu;
 }
+#include "ocr_card.inc"
+
 bool CopyOcrCapture(HWND owner,const Image& image) {
     const auto text=RecognizeCapture(image);
-    if (text.empty()) return false;
-    CopyText(owner,text);
-    const auto links=OcrLinks(text,Settings().ocrDetectLinks!=0);
-    const auto menu=OcrLinkMenu(links);
-    if (!menu) return true;
-    POINT cursor{};
-    GetCursorPos(&cursor);
-    SetForegroundWindow(owner);
-    const auto picked=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,cursor.x,cursor.y,0,owner,nullptr);
-    DestroyMenu(menu);
-    PostMessageW(owner,WM_NULL,0,0);
-    if (picked && size_t(picked)<=links.size()) {
-        const auto link=std::wstring(links[picked-1]);
-        ShellExecuteW(owner,L"open",link.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+    const auto& prefs=Settings();
+    bool copied=false;
+    if (!text.empty() && prefs.ocrAutoCopy) {
+        try { CopyText(owner,text); copied=true; }
+        catch (...) { if (!prefs.ocrShowCard) throw; }
     }
-    return true;
+    if (prefs.ocrShowCard) ShowOcrCard(owner,text,copied);
+    else NotifyCapture(owner,prefs.notifyOcr,text.empty() ? L"No text found" :
+        copied ? L"Text copied" : L"Text captured");
+    return !text.empty();
 }
 void TestOcrLinkMenu(std::wstring_view text,bool enabled,PCWSTR url) {
     const auto links=OcrLinks(text,enabled);
@@ -185,6 +206,7 @@ std::wstring RecognizeCapture(const Image& image) {
     const auto& options=Settings();
 #ifdef WINSHOT_USE_RUST_CORE
     const auto qr=[&](unsigned deep) -> std::wstring {
+        if (!options.ocrDetectQr) return {};
         CoreBuffer payload;
         winshot_rect bounds{};
         if (winshot_qr_decode(CoreImage(image),deep,&payload.value,&bounds)!=WINSHOT_OK) return {};

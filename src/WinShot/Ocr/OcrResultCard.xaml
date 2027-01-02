@@ -1,0 +1,54 @@
+<Window x:Class="WinShot.Ocr.OcrResultCard" x:ClassModifier="internal"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Text capture" ShowActivated="False" ShowInTaskbar="False" Topmost="True"
+    WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
+    Width="388" SizeToContent="Height" FontFamily="Segoe UI" UseLayoutRounding="True">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="#414147"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Padding" Value="14,6"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Face" CornerRadius="7" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Background" Value="#565660"/></Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Face" Property="Opacity" Value="0.7"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="14">
+        <Border CornerRadius="16" Background="#FA262628" BorderThickness="1" BorderBrush="#45FFFFFF">
+            <Border.Effect><DropShadowEffect ShadowDepth="3" BlurRadius="13" Opacity=".32"/></Border.Effect>
+        </Border>
+        <Border x:Name="Face" CornerRadius="16" Background="Transparent" Padding="17,12,13,16">
+            <StackPanel>
+                <DockPanel>
+                    <Button x:Name="Dismiss" DockPanel.Dock="Right" Content="×" FontSize="21" Padding="0"
+                            Background="Transparent" Width="30" Height="30" AutomationProperties.Name="Close text capture"/>
+                    <Path Width="21" Height="21" Stretch="Uniform" Stroke="#72BDFF" StrokeThickness="1.8"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Data="M8 3H3V8 M16 3H21V8 M3 16V21H8 M16 21H21V16 M8 9V8H16V9 M12 8V16 M10 16H14"/>
+                    <TextBlock x:Name="Heading" FontSize="16" FontWeight="SemiBold" Foreground="White" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock x:Name="Preview" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                           FontSize="14" LineHeight="20" MaxHeight="60" Foreground="#E1E1E6" Margin="0,7,4,6"/>
+                <TextBlock x:Name="Counts" FontSize="12" Foreground="#B6B6BE"/>
+                <StackPanel x:Name="Actions" Orientation="Horizontal" Margin="0,13,0,0">
+                    <Button x:Name="Copy" Content="Copy" Width="80" Background="#116ED1"/>
+                    <Button x:Name="OneLine" Content="Copy 1-Line" Width="112" Margin="8,0,0,0"/>
+                    <Button x:Name="Open" Content="Open link" Margin="8,0,0,0"/>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

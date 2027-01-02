@@ -63,6 +63,7 @@ public sealed class CommandServer : IDisposable
         "self-timer",
         "self-timer-region",
         "load-clipboard",
+        "open-image",
         "restore-last",
         "exit",
     };

@@ -30,6 +30,32 @@ public class SettingsPersistenceTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch { /* best effort */ }
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(5)]
+    [InlineData(8)]
+    public void TextCapturePreferencesRoundTripIndependentlyOfScreenshots(int delay)
+    {
+        var service = new SettingsService();
+        service.Load();
+        var settings = service.Current;
+        Assert.True(settings.OcrShowCard && settings.OcrAutoCopy && settings.OcrDetectQr);
+        Assert.Equal(5, settings.OcrDismissSeconds);
+        settings.OcrShowCard = settings.OcrAutoCopy = settings.OcrDetectQr = settings.OcrDetectLinks = false;
+        settings.OcrJoinLines = true;
+        settings.OcrDismissSeconds = delay;
+        settings.ScreenshotShowOverlay = settings.ScreenshotCopy = settings.ScreenshotSave = settings.ScreenshotOpenAnnotate = true;
+        Assert.True(service.Save());
+        var next = new SettingsService();
+        next.Load();
+        var saved = next.Current;
+        Assert.False(saved.OcrShowCard || saved.OcrAutoCopy || saved.OcrDetectQr || saved.OcrDetectLinks);
+        Assert.True(saved.OcrJoinLines);
+        Assert.Equal(delay, saved.OcrDismissSeconds);
+        Assert.True(saved.ScreenshotShowOverlay && saved.ScreenshotCopy && saved.ScreenshotSave && saved.ScreenshotOpenAnnotate);
+    }
+
     private string SettingsPath => Path.Combine(_dir, "settings.json");
 
     private void WriteUserSettings(string hotkey)

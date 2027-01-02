@@ -410,7 +410,7 @@
                 </ListBox.ItemsPanel>
                 <ListBoxItem x:Name="GeneralNavItem" AutomationProperties.Name="General settings">
                     <StackPanel>
-                        <ContentControl Style="{StaticResource NavTabIcon}" Content="{StaticResource SurveyIcon.Gear}"/>
+                        <local:CaptureSymbol Symbol="gear" Width="18" Height="18" Margin="0,0,0,3" Focusable="False"/>
                         <TextBlock Style="{StaticResource NavTabLabel}" Text="General"/>
                     </StackPanel>
                 </ListBoxItem>
@@ -423,7 +423,7 @@
                 <ListBoxItem x:Name="QuickAccessNavItem"
                              AutomationProperties.Name="Quick Access settings">
                     <StackPanel>
-                        <ContentControl Style="{StaticResource NavTabIcon}" Content="{StaticResource SurveyIcon.TaskView}"/>
+                        <local:CaptureSymbol Symbol="overlay" Width="18" Height="18" Margin="0,0,0,3" Focusable="False"/>
                         <TextBlock Style="{StaticResource NavTabLabel}" Text="Quick Access"/>
                     </StackPanel>
                 </ListBoxItem>
@@ -499,7 +499,10 @@
                 <!-- ===================== GENERAL ===================== -->
                 <ScrollViewer x:Name="SectionGeneral" Style="{StaticResource SectionScroll}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource CardTitle}" Text="App behavior"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <ContentControl Content="{StaticResource SurveyIcon.Gear}" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="App behavior"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -554,7 +557,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="After capture"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <ContentControl Content="{StaticResource SurveyIcon.Camera}" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="After Screenshot Capture"/>
+                        </StackPanel>
                         <Border x:Name="AfterCaptureMatrix" Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Style="{StaticResource SubHint}" Margin="0,8,0,2"
@@ -590,28 +596,28 @@
                                         <CheckBox Grid.Row="1" Grid.Column="1" x:Name="ScreenshotShowOverlayCheck" Style="{StaticResource MatrixCheck}"/>
                                         <CheckBox Grid.Row="1" Grid.Column="2" x:Name="RecordingShowOverlayCheck" Style="{StaticResource MatrixCheck}"/>
                                         <TextBlock Grid.Row="1" Grid.Column="0" Foreground="{StaticResource TextPrimaryBrush}"
-                                                   FontSize="{StaticResource TextBodyLg}" VerticalAlignment="Center" Text="Show the Quick Access card"/>
+                                                   FontSize="{StaticResource TextBodyLg}" VerticalAlignment="Center" Text="Show Quick Access Overlay"/>
 
                                         <!-- Row: Copy file to clipboard -->
                                         <Rectangle Grid.Row="2" Grid.ColumnSpan="3" VerticalAlignment="Top" Style="{StaticResource GroupSep}"/>
                                         <CheckBox Grid.Row="2" Grid.Column="1" x:Name="ScreenshotCopyCheck" Style="{StaticResource MatrixCheck}"/>
                                         <CheckBox Grid.Row="2" Grid.Column="2" x:Name="RecordingCopyCheck" Style="{StaticResource MatrixCheck}"/>
                                         <TextBlock Grid.Row="2" Grid.Column="0" Foreground="{StaticResource TextPrimaryBrush}"
-                                                   FontSize="{StaticResource TextBodyLg}" VerticalAlignment="Center" Text="Copy file to clipboard"/>
+                                                   FontSize="{StaticResource TextBodyLg}" VerticalAlignment="Center" Text="Copy to clipboard"/>
 
                                         <!-- Row: Save -->
                                         <Rectangle Grid.Row="3" Grid.ColumnSpan="3" VerticalAlignment="Top" Style="{StaticResource GroupSep}"/>
                                         <CheckBox Grid.Row="3" Grid.Column="1" x:Name="ScreenshotSaveCheck" Style="{StaticResource MatrixCheck}"/>
                                         <TextBlock Grid.Row="3" Grid.Column="2" Style="{StaticResource MatrixNA}"/>
                                         <TextBlock Grid.Row="3" Grid.Column="0" Foreground="{StaticResource TextPrimaryBrush}"
-                                                   FontSize="{StaticResource TextBodyLg}" VerticalAlignment="Center" Text="Save to export location"/>
+                                                   FontSize="{StaticResource TextBodyLg}" VerticalAlignment="Center" Text="Save automatically"/>
 
                                         <!-- Row: Open Annotate tool (screenshot only) -->
                                         <Rectangle Grid.Row="4" Grid.ColumnSpan="3" VerticalAlignment="Top" Style="{StaticResource GroupSep}"/>
                                         <CheckBox Grid.Row="4" Grid.Column="1" x:Name="ScreenshotOpenAnnotateCheck" Style="{StaticResource MatrixCheck}"/>
                                         <TextBlock Grid.Row="4" Grid.Column="2" Style="{StaticResource MatrixNA}"/>
                                         <TextBlock Grid.Row="4" Grid.Column="0" Foreground="{StaticResource TextPrimaryBrush}"
-                                                   FontSize="{StaticResource TextBodyLg}" VerticalAlignment="Center" Text="Open the annotation editor"/>
+                                                   FontSize="{StaticResource TextBodyLg}" VerticalAlignment="Center" Text="Open in Editor"/>
 
                                         <!-- Row: Pin to the screen (screenshot only) -->
                                         <Rectangle Grid.Row="5" Grid.ColumnSpan="3" VerticalAlignment="Top" Style="{StaticResource GroupSep}"/>
@@ -647,7 +653,10 @@
                 <ScrollViewer x:Name="SectionQuickAccess" Visibility="Collapsed"
                               Style="{StaticResource SectionScroll}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Placement"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <ContentControl Content="{StaticResource SurveyIcon.TaskView}" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Placement"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -708,7 +717,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Dismissal"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <local:CaptureSymbol Symbol="timer" Width="16" Height="16" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Dismissal"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -779,7 +791,10 @@
                         <Grid>
                         <!-- Recording > General -->
                         <StackPanel x:Name="RecordingGeneralPanel" VerticalAlignment="Top">
-                            <TextBlock Style="{StaticResource CardTitle}" Text="While recording"/>
+                            <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                                <ContentControl Content="{StaticResource SurveyIcon.Video}" Focusable="False"/>
+                                <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="While recording"/>
+                            </StackPanel>
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
                                     <DockPanel x:Name="RecordingControlsRow" Style="{StaticResource Row}">
@@ -804,7 +819,10 @@
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Style="{StaticResource CardTitle}" Text="Pointer and keyboard"/>
+                            <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                                <ContentControl Content="{StaticResource SurveyIcon.Keyboard}" Focusable="False"/>
+                                <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Pointer and keyboard"/>
+                            </StackPanel>
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
                                     <DockPanel Style="{StaticResource Row}">
@@ -848,7 +866,10 @@
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Style="{StaticResource CardTitle}" Text="Recording area"/>
+                            <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                                <local:CaptureSymbol Symbol="area" Width="16" Height="16" Focusable="False"/>
+                                <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Recording area"/>
+                            </StackPanel>
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
                                     <DockPanel x:Name="RememberRecordingAreaRow" Style="{StaticResource Row}">
@@ -869,7 +890,10 @@
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Style="{StaticResource CardTitle}" Text="Webcam"/>
+                            <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                                <ContentControl Content="{StaticResource SurveyIcon.Camera}" Focusable="False"/>
+                                <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Webcam"/>
+                            </StackPanel>
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
                                     <DockPanel Style="{StaticResource Row}">
@@ -932,7 +956,10 @@
 
                         <!-- Recording > Video -->
                         <StackPanel x:Name="RecordingVideoPanel" Visibility="Collapsed" VerticalAlignment="Top">
-                            <TextBlock Style="{StaticResource CardTitle}" Text="Video output"/>
+                            <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                                <ContentControl Content="{StaticResource SurveyIcon.Video}" Focusable="False"/>
+                                <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Video output"/>
+                            </StackPanel>
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
                                     <DockPanel x:Name="MaxResolutionRow" Style="{StaticResource Row}">
@@ -970,7 +997,10 @@
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Style="{StaticResource CardTitle}" Text="Audio"/>
+                            <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                                <ContentControl Content="{StaticResource SurveyIcon.Sliders}" Focusable="False"/>
+                                <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Audio"/>
+                            </StackPanel>
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
                                     <DockPanel Style="{StaticResource Row}">
@@ -995,7 +1025,10 @@
 
                         <!-- Recording > GIF -->
                         <StackPanel x:Name="RecordingGifPanel" Visibility="Collapsed" VerticalAlignment="Top">
-                            <TextBlock Style="{StaticResource CardTitle}" Text="GIF output"/>
+                            <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                                <ContentControl Content="{StaticResource SurveyIcon.Gif}" Focusable="False"/>
+                                <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="GIF output"/>
+                            </StackPanel>
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
                                     <DockPanel Style="{StaticResource Row}">
@@ -1038,7 +1071,10 @@
                 <ScrollViewer x:Name="SectionScreenshots" Visibility="Collapsed"
                               Style="{StaticResource SectionScroll}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Output"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <ContentControl Content="{StaticResource SurveyIcon.Download}" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Output"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1088,7 +1124,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Timed capture"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <local:CaptureSymbol Symbol="timer" Width="16" Height="16" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Timed capture"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1109,7 +1148,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Selection"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <local:CaptureSymbol Symbol="area" Width="16" Height="16" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Selection"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1137,7 +1179,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Window capture"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <local:CaptureSymbol Symbol="window" Width="16" Height="16" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Window capture"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1167,7 +1212,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Measurement"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <local:CaptureSymbol Symbol="ruler" Width="16" Height="16" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Measurement"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1192,7 +1240,10 @@
                 <ScrollViewer x:Name="SectionAnnotate" Visibility="Collapsed"
                               Style="{StaticResource SectionScroll}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Editor"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <ContentControl Content="{StaticResource SurveyIcon.Pen}" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Editor"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1227,7 +1278,10 @@
                 <ScrollViewer x:Name="SectionAdvanced" Visibility="Collapsed"
                               Style="{StaticResource SectionScroll}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource CardTitle}" Text="File names"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <ContentControl Content="{StaticResource SurveyIcon.TextBox}" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="File names"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1261,13 +1315,16 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Confirmations"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <ContentControl Content="{StaticResource SurveyIcon.Check}" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Confirmations"/>
+                        </StackPanel>
                         <Border x:Name="NotificationsCard" Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
-                                    <TextBlock Style="{StaticResource RowLabel}" Text="Text captured"/>
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="Text capture (card off)"/>
                                     <ComboBox x:Name="NotifyOcrCombo">
-                                        <ComboBoxItem Content="In WinShot (default)" Tag="in-app"/>
+                                        <ComboBoxItem Content="Quick Access only" Tag="in-app"/>
                                         <ComboBoxItem Content="Windows notification" Tag="system"/>
                                         <ComboBoxItem Content="Nothing" Tag="off"/>
                                     </ComboBox>
@@ -1295,7 +1352,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Pinned screenshots"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <ContentControl Content="{StaticResource SurveyIcon.Pin}" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Pinned screenshots"/>
+                        </StackPanel>
                         <Border x:Name="PinnedStyleCard" Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1312,7 +1372,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Capture history"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <local:CaptureSymbol Symbol="history" Width="16" Height="16" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Capture history"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1345,7 +1408,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="All-in-one capture"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <local:CaptureSymbol Symbol="reticle" Width="16" Height="16" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="All-in-one capture"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1354,7 +1420,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Text recognition"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <local:CaptureSymbol Symbol="ocr" Width="16" Height="16" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="After Text Capture (OCR)"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1366,7 +1435,29 @@
                                 </DockPanel>
                                 <Rectangle Style="{StaticResource GroupSep}"/>
                                 <DockPanel Style="{StaticResource Row}">
-                                    <CheckBox x:Name="OcrJoinLinesCheck" Content="Join recognized lines"/>
+                                    <CheckBox x:Name="OcrAutoCopyCheck" Content="Automatically copy captured text to clipboard"/>
+                                </DockPanel>
+                                <Rectangle Style="{StaticResource GroupSep}"/>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="OcrShowCardCheck" Content="Show OCR result card in the bottom-right corner"/>
+                                </DockPanel>
+                                <Rectangle Style="{StaticResource GroupSep}"/>
+                                <DockPanel Style="{StaticResource Row}" IsEnabled="{Binding IsChecked, ElementName=OcrShowCardCheck}">
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="Dismiss card after"/>
+                                    <ComboBox x:Name="OcrDismissCombo">
+                                        <ComboBoxItem Content="3 s" Tag="3"/>
+                                        <ComboBoxItem Content="5 s" Tag="5"/>
+                                        <ComboBoxItem Content="8 s" Tag="8"/>
+                                        <ComboBoxItem Content="Manual" Tag="0"/>
+                                    </ComboBox>
+                                </DockPanel>
+                                <Rectangle Style="{StaticResource GroupSep}"/>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="OcrDetectQrCheck" Content="Detect QR codes"/>
+                                </DockPanel>
+                                <Rectangle Style="{StaticResource GroupSep}"/>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="OcrJoinLinesCheck" Content="Join line breaks automatically"/>
                                 </DockPanel>
                                 <Rectangle Style="{StaticResource GroupSep}"/>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1406,7 +1497,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="What's new"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <ContentControl Content="{StaticResource SurveyIcon.Info}" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="What's new"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock x:Name="AboutReleaseNotesStatus" Style="{StaticResource SubHint}"
@@ -1423,7 +1517,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Build"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <ContentControl Content="{StaticResource SurveyIcon.Layers}" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Build"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
@@ -1460,7 +1557,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Third-party notices"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <ContentControl Content="{StaticResource SurveyIcon.TextSelect}" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Third-party notices"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Style="{StaticResource SubHint}" Margin="0,8,0,4" TextWrapping="Wrap"
@@ -1489,7 +1589,10 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Style="{StaticResource CardTitle}" Text="Updates and links"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,2,0,6" TextElement.Foreground="{StaticResource TextSecondaryBrush}">
+                            <ContentControl Content="{StaticResource SurveyIcon.Refresh}" Focusable="False"/>
+                            <TextBlock Margin="6,0,0,0" VerticalAlignment="Center" Style="{StaticResource CardTitle}" Text="Updates and links"/>
+                        </StackPanel>
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <DockPanel Style="{StaticResource Row}">
