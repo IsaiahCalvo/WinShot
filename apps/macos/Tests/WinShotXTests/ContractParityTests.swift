@@ -538,7 +538,9 @@ extension ContractParityTests {
             let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
             do {
                 try await app.copyRecognizedText(image)
-                XCTFail("Expected OCR feedback")
+                XCTAssertNil(language)
+                XCTAssertEqual(Toast.current?.title, "No text found")
+                Toast.dismiss()
             } catch { XCTAssertTrue(error.localizedDescription.hasPrefix(expected), error.localizedDescription) }
             XCTAssertEqual(board.changeCount, before)
             XCTAssertEqual(board.string(forType: .string), "keep this selection")
@@ -782,7 +784,7 @@ extension ContractParityTests {
                 }
                 XCTAssertEqual(delivered, style == .system ? [title] : [])
                 // The in-app OCR banner says what it copied, as the Windows toast does.
-                let shown = actions.isEmpty ? "Text copied to clipboard" : title
+                let shown = actions.isEmpty ? "Text copied" : title
                 let notices = newVisibleWindows(since: before).filter { $0.title == shown }
                 XCTAssertEqual(notices.count, style == .inApp ? 1 : 0)
                 app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
@@ -1941,8 +1943,8 @@ extension ContractParityTests {
         }
 
         let choices: [(String, AfterCapture)] = [
-            ("Show the Quick Access card", .thumbnail), ("Copy file to clipboard", .copy),
-            ("Save to export location", .save), ("Open the annotation editor", .edit), ("Pin to the screen", .pin)
+            ("Show Quick Access overlay", .thumbnail), ("Copy to clipboard", .copy),
+            ("Save automatically", .save), ("Open in Editor", .edit), ("Pin to the screen", .pin)
         ]
         for (label, action) in choices {
             for enabled in [true, false] {
@@ -2760,6 +2762,28 @@ extension ContractParityTests {
             let view = try XCTUnwrap(views(content, NSImageView.self).first)
             let image = try XCTUnwrap(view.image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
             try assertPixels(image, source)
+        }
+    }
+
+    @MainActor
+    func testPostCaptureOCRControlsPersistAndRespectNotificationSelection() throws {
+        _ = NSApplication.shared
+        let store = LocalStore(directory: try scratch())
+        for state in [false, true] {
+            try roundTripToggle("Automatically copy text to clipboard", enabled: state, tab: "General", store: store)
+            try roundTripToggle("Show result card at bottom right", enabled: state, tab: "General", store: store)
+            try roundTripToggle("Detect QR codes", enabled: state, tab: "General", store: store)
+            let saved = store.load("settings.json", fallback: Settings())
+            XCTAssertEqual(saved.ocrAutoCopy, state)
+            XCTAssertEqual(saved.showsOCRCard, state)
+            XCTAssertEqual(saved.notifyOCR, state ? .inApp : .off)
+            XCTAssertEqual(saved.ocrDetectQR, state)
+        }
+        for seconds in [3, 8, 0, 5] {
+            let title = seconds == 0 ? "Manual" : "\(seconds) seconds"
+            try roundTripPopup("Dismiss card", choice: title, tab: "General", store: store)
+            let saved = store.load("settings.json", fallback: Settings())
+            XCTAssertEqual(saved.ocrCardDelay, seconds == 0 ? nil : Double(seconds))
         }
     }
 
@@ -5385,7 +5409,7 @@ extension ContractParityTests {
         settings.keepHistory = false
         settings.quickAccess = QuickAccessPreferences(timeout: 0)
         try store.write(settings, as: "settings.json")
-        try roundTripToggle("Show copied text after OCR", enabled: false, tab: "General", store: store)
+        try roundTripToggle("Show result card at bottom right", enabled: false, tab: "General", store: store)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let before = Set(NSApp.windows)
@@ -6124,7 +6148,7 @@ extension ContractParityTests {
         let settings = settingsPanel(store)
         let root = try XCTUnwrap(settings.window?.contentView)
         XCTAssertFalse(views(root, NSControl.self).contains { hidden[$0.accessibilityLabel() ?? ""] != nil })
-        try roundTripToggle("Show copied text after OCR", enabled: false, tab: "General", store: store)
+        try roundTripToggle("Show result card at bottom right", enabled: false, tab: "General", store: store)
         var reopened = store.load("settings.json", fallback: Settings())
         XCTAssertEqual(reopened.ocrLanguage, "en-US")
         XCTAssertEqual(reopened.showCopiedText, false)
@@ -6415,7 +6439,7 @@ extension ContractParityTests {
         let before = Set(NSApp.windows)
         defer { newVisibleWindows(since: before).forEach { $0.close() } }
         for enabled in [true, false] {
-            try roundTripToggle("Show copied text after OCR", enabled: enabled, tab: "General", store: store)
+            try roundTripToggle("Show result card at bottom right", enabled: enabled, tab: "General", store: store)
             let app = WinShotApp(startup: StartupContext(enabled: false), store: store, pasteboard: board)
             board.setString("old clipboard", forType: .string)
             let screen = try XCTUnwrap(NSScreen.main)
@@ -6445,16 +6469,13 @@ extension ContractParityTests {
             XCTAssertFalse(overlay.isVisible)
             XCTAssertEqual(board.string(forType: .string), "Round twelve local text")
             let toast = Toast.current
-            XCTAssertEqual(toast?.title == "Text copied to clipboard", enabled)
+            XCTAssertEqual(toast?.title == "Text copied", enabled)
             if enabled { XCTAssertEqual(toast?.message, "Round twelve local text") }
             Toast.dismiss()
-            do {
-                try await app.copyRecognizedText(solid(255))
-                XCTFail("Blank OCR should show empty feedback")
-            } catch {
-                XCTAssertEqual(error.localizedDescription, "No text or QR code was found.")
-                XCTAssertEqual(board.string(forType: .string), "Round twelve local text")
-            }
+            try await app.copyRecognizedText(solid(255))
+            XCTAssertEqual(Toast.current?.title, enabled ? "No text found" : nil)
+            XCTAssertEqual(board.string(forType: .string), "Round twelve local text")
+            Toast.dismiss()
         }
     }
 }

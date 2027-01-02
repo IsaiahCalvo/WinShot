@@ -61,7 +61,7 @@ final class HoverKeys {
     /// Call when the pointer moves on the card.
     func touch() {
         idle?.cancel()
-        guard isArmed else { return }
+        guard isArmed, idleLimit != .zero else { return }
         let limit = idleLimit
         idle = Task { [weak self] in
             do { try await Task.sleep(for: limit) } catch { return }

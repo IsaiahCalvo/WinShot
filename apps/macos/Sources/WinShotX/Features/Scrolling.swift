@@ -70,19 +70,30 @@ struct ScrollCalibration {
     private var stationaryAtMaximum = 0
     private(set) var step: Int
 
-    init(extent: CGFloat) {
-        maximum = max(4, Int(min(180, extent / 3)))
-        step = max(4, min(maximum / 2, extent >= 480 ? Int(extent / 8) : maximum))
+    private(set) var cleanSteps = 0
+
+    func quietTime(loading: Bool) -> Int {
+        loading ? ScrollPolling.quietTime(loading: true) : ScrollPolling.quietTime(loading: false) - 8 * cleanSteps
     }
 
-    mutating func moved(_ displacement: Int, pixelExtent: Int) {
+    init(extent: CGFloat) {
+        maximum = max(4, Int(min(280, extent / 3)))
+        step = max(4, min(maximum / 2, extent >= 480 ? min(112, Int(extent / 7)) : maximum))
+    }
+
+    mutating func moved(_ displacement: Int, pixelExtent: Int, lagging: Bool = false) {
         resetExtentCheck()
-        let ratio = min(1.5, max(0.6, Double(pixelExtent) * 0.24 / Double(abs(displacement))))
+        let fraction = Double(abs(displacement)) / Double(max(1, pixelExtent))
+        let clean = !lagging && fraction >= 0.06 && fraction <= 0.36
+        cleanSteps = clean ? min(4, cleanSteps + 1) : max(0, cleanSteps - 2)
+        let target = 0.24 + Double(cleanSteps) * 0.025
+        let ratio = lagging ? 0.8 : min(1.5, max(0.6, target / max(0.001, fraction)))
         step = max(4, min(maximum, Int((Double(step) * ratio).rounded())))
     }
 
-    mutating func stationary(after postedStep: Int, cap: Int? = nil) -> Bool {
-        if postedStep >= min(maximum, cap ?? maximum) { stationaryAtMaximum += 1 }
+    mutating func stationary(after postedStep: Int) -> Bool {
+        cleanSteps = 0
+        if postedStep >= maximum { stationaryAtMaximum += 1 }
         step = min(maximum, postedStep * 2)
         return stationaryAtMaximum >= 3
     }
@@ -199,29 +210,6 @@ struct ScrollSource {
     var beginAuto: @MainActor (_ overHUD: Bool) -> Void = { _ in }
 }
 
-enum ScrollSpeed: CaseIterable {
-    case fast, slow, medium
-
-    var title: String {
-        switch self {
-        case .fast: "Fast"
-        case .slow: "Slow"
-        case .medium: "Medium"
-        }
-    }
-
-    /// The largest step, as a share of the calibrated maximum (8, 3 and 1 wheel notches on Windows).
-    func cap(_ maximum: Int) -> Int {
-        switch self {
-        case .fast: maximum
-        case .medium: max(4, maximum * 3 / 8)
-        case .slow: max(4, maximum / 8)
-        }
-    }
-
-    var next: Self { Self.allCases[(Self.allCases.firstIndex(of: self)! + 1) % Self.allCases.count] }
-}
-
 /// Persistent guidance shown on the controls capsule and under the preview (ScrollHint in
 /// ScrollingCaptureService.cs). `lost` is this app's wording for the Windows "Uncertain join" state.
 enum ScrollHint: Equatable {
@@ -327,6 +315,70 @@ enum ScrollFrameProbe {
             }
         }
         return hash
+    }
+
+    static func transientRepaint(first: CGImage, anchor: CGImage, next: CGImage) -> Bool {
+        let w = anchor.width, h = anchor.height
+        guard w >= 128, h >= 128, [first, anchor, next].allSatisfy({
+            $0.width == w && $0.height == h && $0.bitsPerPixel == 32 && $0.bytesPerRow >= w * 4
+        }), let a = first.dataProvider?.data, let b = anchor.dataProvider?.data, let c = next.dataProvider?.data,
+           CFDataGetLength(a) >= first.bytesPerRow * h, CFDataGetLength(b) >= anchor.bytesPerRow * h,
+           CFDataGetLength(c) >= next.bytesPerRow * h, let start = CFDataGetBytePtr(a),
+           let old = CFDataGetBytePtr(b), let new = CFDataGetBytePtr(c) else { return false }
+
+        func pixel(_ data: UnsafePointer<UInt8>, _ stride: Int, _ y: Int, _ x: Int) -> UInt32 {
+            UnsafeRawPointer(data + y * stride + 4 * x).loadUnaligned(as: UInt32.self)
+        }
+        // A fading scrollbar or playing video can resemble a jump back to
+        // the start. Require exact agreement throughout the central body,
+        // with evidence that textured content there has actually scrolled.
+        let left = w / 5 * 4, length = (w * 2 / 3) * 4 - left
+        let body = (h / 4)..<(h * 3 / 4)
+        if body.allSatisfy({ y in
+            memcmp(old + y * anchor.bytesPerRow + left, new + y * next.bytesPerRow + left, length) == 0
+        }) {
+            var witnesses = 0
+            for y in body {
+                let row = old + y * anchor.bytesPerRow + left
+                if memcmp(row, row - anchor.bytesPerRow, length) != 0,
+                   memcmp(row, start + y * first.bytesPerRow + left, length) != 0 { witnesses += 1 }
+            }
+            if witnesses >= body.count / 4 { return true }
+        }
+
+        // During elastic overscroll the translated layer covers a previously
+        // fixed header. Verify that the body moved by the same small amount.
+        let x = w / 2
+        for y in 9..<(h / 2) {
+            let color = pixel(old, anchor.bytesPerRow, y - 1, x)
+            guard pixel(old, anchor.bytesPerRow, y, x) != color,
+                  pixel(new, next.bytesPerRow, y - 1, x) != color,
+                  pixel(start, first.bytesPerRow, y - 1, x) == color,
+                  pixel(start, first.bytesPerRow, y, x) != color else { continue }
+            let columns = stride(from: w / 12, to: w, by: w / 6)
+            guard columns.allSatisfy({ col in
+                pixel(old, anchor.bytesPerRow, y - 1, col) == color &&
+                pixel(start, first.bytesPerRow, y - 1, col) == color &&
+                pixel(old, anchor.bytesPerRow, y, col) != color &&
+                pixel(start, first.bytesPerRow, y, col) != color &&
+                pixel(new, next.bytesPerRow, y - 1, col) != color
+            }) else { continue }
+            var shift = 1
+            while shift < min(y - 1, h / 24), pixel(new, next.bytesPerRow, y - shift - 1, x) != color { shift += 1 }
+            guard shift < min(y - 1, h / 24),
+                  columns.allSatisfy({ pixel(new, next.bytesPerRow, y - shift - 1, $0) == color }) else { continue }
+            var moved = 0, matched = 0
+            for row in stride(from: y, to: h * 3 / 4, by: 2) {
+                for col in stride(from: 8, to: w, by: 13) {
+                    let before = pixel(old, anchor.bytesPerRow, row, col)
+                    if pixel(new, next.bytesPerRow, row, col) == before { continue }
+                    moved += 1
+                    if pixel(new, next.bytesPerRow, row - shift, col) == before { matched += 1 }
+                }
+            }
+            return moved >= 16 && matched * 2 > moved
+        }
+        return false
     }
 
     static func titleRepaint(_ a: CGImage, _ b: CGImage, scale: CGFloat) -> Bool {
@@ -618,7 +670,6 @@ final class ScrollingCapture: NSObject {
     private(set) var automatic = false
     private(set) var started = false
     private(set) var paused = false
-    private(set) var speed = ScrollSpeed.fast
     private var automaticRun = 0
     private var wheelMonitors: [Any] = []
     private let session = SelectorSession(cancelled: false)
@@ -853,12 +904,6 @@ final class ScrollingCapture: NSObject {
         say(paused ? "Paused" : automatic ? "Auto-scrolling…" : "Scrolling…")
     }
 
-    func cycleSpeed() {
-        if automatic { targetPane() }
-        speed = speed.next
-        buttons["speed"]?.title = speed.title
-    }
-
     func done() {
         guard started else { return }
         // Drain the ordered frames already captured when Done was pressed.
@@ -930,7 +975,6 @@ final class ScrollingCapture: NSObject {
         let row = [
             button("auto", "Auto-Scroll", 96) { [weak self] in self?.toggleAuto() },
             button("start", "Start capture", 112) { [weak self] in self?.start() },
-            button("speed", speed.title, 70) { [weak self] in self?.cycleSpeed() },
             button("pause", "Pause", 70) { [weak self] in self?.togglePause() },
             button("done", "Done · Enter", 100) { [weak self] in self?.done() },
             button("cancel", "Cancel · Esc", 96) { [weak self] in self?.cancel() }
@@ -1164,6 +1208,9 @@ final class ScrollingCapture: NSObject {
         var unresolved = false
         var retryNative = false
         var recoveryAnchor: CGImage?
+        var scrollReference: CGImage?
+        var movementAnchor: CGImage?
+        var coveredCleanFrame = false
 
         func recover(_ message: String, hint: ScrollHint = .none) {
             setAutomatic(false)
@@ -1189,7 +1236,7 @@ final class ScrollingCapture: NSObject {
 
         func confirmStop(_ sent: Int) {
             if matchedFrames == 0 { retryNative = true }
-            if calibration.stationary(after: sent, cap: speed.cap(calibration.maximum)) {
+            if calibration.stationary(after: sent) {
                 setAutomatic(false)
                 if checkContent() { return }
                 say(matchedFrames == 0 ? "No movement · Try manual scrolling" : "Reached end · Done")
@@ -1227,6 +1274,7 @@ final class ScrollingCapture: NSObject {
                 }
                 if !automatic { step = nil }
                 guard source.isVisible() else {
+                    if !partial { coveredCleanFrame = true }
                     recover("Target moved or is covered. Restore it to resume.")
                     try await Task.sleep(for: .milliseconds(160))
                     continue
@@ -1239,7 +1287,7 @@ final class ScrollingCapture: NSObject {
                 if automatic, live, !backlog, let sent = step {
                     let elapsed = posted.duration(to: now)
                     let quiet = changed.duration(to: now)
-                    let settle = Duration.milliseconds(ScrollPolling.quietTime(loading: chosen?.review.contains(.loading) == true))
+                    let settle = Duration.milliseconds(calibration.quietTime(loading: chosen?.review.contains(.loading) == true))
                     if elapsed >= .milliseconds(710) && quiet < settle {
                         recover("Page still moving. Scroll manually.")
                         continue
@@ -1252,14 +1300,15 @@ final class ScrollingCapture: NSObject {
                         }
                         if motion == 0 { confirmStop(sent) }
                         else if let lastFrame {
-                            calibration.moved(motion, pixelExtent: heading.across ? lastFrame.width : lastFrame.height)
+                            calibration.moved(motion, pixelExtent: heading.across ? lastFrame.width : lastFrame.height,
+                                              lagging: elapsed > .milliseconds(200) || chosen?.review.contains(.loading) == true)
                         }
                         step = nil
                     }
                 }
                 if automatic && step == nil && !backlog {
                     if source.pointerInside() {
-                        let amount = min(calibration.step, speed.cap(calibration.maximum))
+                        let amount = calibration.step
                         step = amount
                         let wheel = heading.wheel(amount)
                         do {
@@ -1289,7 +1338,7 @@ final class ScrollingCapture: NSObject {
                         before: before, grab: { try await self.source.image() },
                         wait: { try await Task.sleep(for: .milliseconds($0)) },
                         milliseconds: { Int(epoch.duration(to: clock.now) / .milliseconds(1)) },
-                        quietMilliseconds: source.stream == nil ? 0 : ScrollPolling.quietTime(
+                        quietMilliseconds: source.stream == nil ? 0 : calibration.quietTime(
                             loading: chosen?.review.contains(.loading) == true)) else {
                         guard frameRun == automaticRun else { continue }
                         recover("Page still moving. Scroll manually.")
@@ -1298,18 +1347,35 @@ final class ScrollingCapture: NSObject {
                     image = settled
                 } else if let stream = source.stream, live {
                     image = try await stream.image(latest: false, timeout: step == nil ? 80 : 16)
-                    if image === lastFrame { continue }
+                    if !coveredCleanFrame, image === lastFrame { continue }
                 } else {
                     try await Task.sleep(for: .milliseconds(ScrollPolling.manualMilliseconds))
                     image = try await source.image()
-                    if let lastFrame, ScrollFrameProbe.identical(lastFrame, image) { continue }
+                    if !coveredCleanFrame, let lastFrame, ScrollFrameProbe.identical(lastFrame, image) { continue }
                 }
                 guard !paused, frameRun == automaticRun else { continue }
                 guard source.isVisible() else {
+                    if !partial { coveredCleanFrame = true }
                     recover("Target moved or is covered. Restore it to resume.")
                     continue
                 }
                 try Task.checkCancellation()
+                if coveredCleanFrame {
+                    coveredCleanFrame = false
+                    // An unchanged pane may never emit another distinct frame.
+                    // Clear only a warning caused by occlusion, never a lost join.
+                    if let lastFrame, ScrollFrameProbe.identical(lastFrame, image) {
+                        partial = false
+                        buttons["done"]?.title = "Done · Enter"
+                        setHint(.none)
+                        continue
+                    }
+                }
+                if live, !heading.across, !partial, !unresolved, let scrollReference, let movementAnchor,
+                   ScrollFrameProbe.transientRepaint(first: scrollReference, anchor: movementAnchor, next: image) {
+                    lastFrame = image
+                    continue
+                }
                 let previous = lastFrame
                 lastFrame = image
                 var tracking = RustScroll.Tracking.lost
@@ -1345,12 +1411,17 @@ final class ScrollingCapture: NSObject {
                 switch tracking {
                 case .moved(let displacement):
                     recoveryAnchor = nil
+                    if live && !heading.across {
+                        if scrollReference == nil { scrollReference = previous }
+                        movementAnchor = image
+                    }
                     matchedFrames += 1
                     changed = clock.now
                     motion += displacement
                     unresolved = false
                     if frameRun == automaticRun, fallbackStep != nil {
-                        calibration.moved(displacement, pixelExtent: heading.across ? image.width : image.height)
+                        calibration.moved(displacement, pixelExtent: heading.across ? image.width : image.height,
+                                          lagging: posted.duration(to: clock.now) > .milliseconds(200) || chosen?.review.contains(.loading) == true)
                     }
                     let retracted = chosen?.retractedRows ?? 0
                     let grew = preview.advance(displacement, retracting: retracted)
@@ -1417,11 +1488,7 @@ final class ScrollingCapture: NSObject {
                     return
                 }
             } catch is CancellationError { return }
-            catch ScrollFrames.QueueError.overflow {
-                recover("Capture queue full · Save Partial or cancel")
-                buttons["auto"]?.isEnabled = false
-                return
-            } catch {
+            catch {
                 guard frameRun == automaticRun else { continue }
                 recover("Cannot read pane · Scroll to retry or Save Partial")
                 do { try await Task.sleep(for: .milliseconds(240)) } catch { return }

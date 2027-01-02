@@ -5,6 +5,20 @@ import Carbon
 
 @MainActor
 final class SettingsWindow: NSWindowController, NSWindowDelegate {
+    static let tabSymbols = ["gearshape", "keyboard", "rectangle.bottomthird.inset.filled", "video",
+                             "camera", "pencil.and.outline", "slider.horizontal.3", "info.circle"]
+    static let sectionSymbols = [
+        "App behavior": "switch.2", "Global shortcuts": "keyboard", "Screen placement": "rectangle.inset.filled",
+        "Card behavior": "rectangle.on.rectangle", "Video preview": "play.rectangle", "Audio and camera": "mic",
+        "Pointer and keystrokes": "cursorarrow.click", "Screenshot files": "folder",
+        "Capture timer and history": "clock.arrow.circlepath", "Editor behavior": "pencil.and.outline",
+        "macOS permissions": "lock.shield", "WinShot X": "info.circle", "After Screenshot Capture": "camera",
+        "After Recording": "video", "Pinned images": "pin", "After Text Capture (OCR)": "text.viewfinder",
+        "Capture notifications": "bell", "Region selection": "rectangle.dashed", "Screenshot backdrop": "photo",
+        "Window with background": "macwindow.on.rectangle", "Annotation shortcuts": "keyboard",
+        "Updates": "arrow.down.circle", "Diagnostics": "stethoscope"
+    ]
+
     private var value: Settings
     private var update: ((Settings) -> [Command])?
     private let status = NSTextField(wrappingLabelWithString: "")
@@ -80,7 +94,13 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             return label
         }
         @inline(never) func card(_ title: String, in page: NSStackView, pair: NSStackView? = nil) -> NSStackView {
-            let view = NSStackView(views: [heading(title)])
+            let icon = NSImageView()
+            icon.image = Self.sectionSymbols[title].flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+            icon.contentTintColor = ShippedChrome.accent
+            icon.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+            let header = NSStackView(views: [icon, heading(title)])
+            header.spacing = 7
+            let view = NSStackView(views: [header])
             view.orientation = .vertical
             view.alignment = .leading
             view.spacing = 7
@@ -147,8 +167,8 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 self?.apply()
             }
         }
-        @inline(never) func choices<T: Hashable>(_ label: String, _ entries: [(String, T)], selected: T,
-                                  in card: NSStackView, update: @escaping (T) -> Void) {
+        @discardableResult @inline(never) func choices<T: Hashable>(_ label: String, _ entries: [(String, T)], selected: T,
+                                  in card: NSStackView, update: @escaping (T) -> Void) -> ChromePopup {
             let popup = ChromePopup()
             popup.setAccessibilityLabel(label)
             for (title, value) in entries {
@@ -156,6 +176,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
                 if value == selected { popup.selectItem(withTitle: title) }
             }
             row(label, popup, in: card)
+            return popup
         }
         @inline(never) func rule(in card: NSStackView) {
             let line = ShippedChrome.surface(ShippedChrome.line)
@@ -223,66 +244,66 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         behavior.addArrangedSubview(ShippedChrome.label("Smoothly morph icons between states using spring physics",
                                                        size: 11, color: ShippedChrome.muted))
 
-        let lowerGeneral = NSStackView()
-        lowerGeneral.alignment = .top
-        lowerGeneral.spacing = 12
-        stack.addArrangedSubview(lowerGeneral)
-        lowerGeneral.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -48).isActive = true
-        let after = card("After capture", in: stack, pair: lowerGeneral)
-        func matrixRow(_ label: String, _ screenshot: NSView, _ recording: NSView) {
-            let rowLabel = ShippedChrome.label(label, size: 12)
-            let row = NSView()
-            let children = [rowLabel, screenshot, recording]
-            for view in children {
-                view.translatesAutoresizingMaskIntoConstraints = false
-                row.addSubview(view)
-                view.centerYAnchor.constraint(equalTo: row.centerYAnchor).isActive = true
-            }
-            after.addArrangedSubview(row)
-            NSLayoutConstraint.activate([
-                row.widthAnchor.constraint(equalTo: after.widthAnchor, constant: -32),
-                row.heightAnchor.constraint(equalToConstant: 23),
-                rowLabel.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-                screenshot.centerXAnchor.constraint(equalTo: row.trailingAnchor, constant: -156),
-                recording.centerXAnchor.constraint(equalTo: row.trailingAnchor, constant: -52)
-            ])
+        let columns = NSStackView()
+        columns.alignment = .top
+        columns.distribution = .fillEqually
+        columns.spacing = 12
+        stack.insertArrangedSubview(columns, at: 1)
+        columns.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -48).isActive = true
+        let left = NSStackView(), right = NSStackView()
+        for column in [left, right] {
+            column.orientation = .vertical
+            column.alignment = .leading
+            column.spacing = 12
+            columns.addArrangedSubview(column)
         }
-        matrixRow("", ShippedChrome.label("Screenshot", size: 12), ShippedChrome.label("Recording", size: 12))
-        func actionToggle(_ action: AfterCapture?, _ title: String, forRecording: Bool) -> NSView {
-            guard let action else { return ShippedChrome.label("—", size: 12, color: ShippedChrome.muted) }
-            let enabled = forRecording ? (settings.recordingAfter ?? Settings.defaultRecordingActions) : settings.after
-            let button = ToggleButton("", isOn: enabled.contains(action)) { [weak self] on in
+        let after = card("After Screenshot Capture", in: stack, pair: left)
+        let afterRecording = card("After Recording", in: stack, pair: left)
+        func actionToggle(_ title: String, _ action: AfterCapture, recording: Bool = false) {
+            let enabled = recording ? (settings.recordingAfter ?? Settings.defaultRecordingActions) : settings.after
+            let button = ToggleButton(title, isOn: enabled.contains(action)) { [weak self] on in
                 guard let self else { return }
-                var actions = forRecording ? (value.recordingAfter ?? Settings.defaultRecordingActions) : value.after
+                var actions = recording ? (value.recordingAfter ?? Settings.defaultRecordingActions) : value.after
                 if on { actions.insert(action) } else { actions.remove(action) }
-                if forRecording { value.recordingAfter = actions } else { value.after = actions }
+                if recording { value.recordingAfter = actions } else { value.after = actions }
                 apply()
             }
-            button.setAccessibilityLabel("\(forRecording ? "Recording" : "Screenshot"): \(title)")
-            return button
+            button.setAccessibilityLabel("\(recording ? "Recording" : "Screenshot"): \(title)")
+            switchRow(button, in: recording ? afterRecording : after)
         }
-        let actions: [(String, AfterCapture?, AfterCapture?)] = [
-            ("Show the Quick Access card", .thumbnail, .thumbnail), ("Copy file to clipboard", .copy, .copy),
-            ("Save to export location", .save, nil), ("Open the annotation editor", .edit, nil),
-            ("Pin to the screen", .pin, nil), ("Open the recording editor", nil, .edit)
-        ]
-        for (title, screenshot, recording) in actions {
-            matrixRow(title, actionToggle(screenshot, title, forRecording: false), actionToggle(recording, title, forRecording: true))
+        actionToggle("Copy to clipboard", .copy)
+        actionToggle("Save automatically", .save)
+        actionToggle("Show Quick Access overlay", .thumbnail)
+        actionToggle("Open in Editor", .edit)
+        actionToggle("Pin to the screen", .pin)
+        actionToggle("Copy file to clipboard", .copy, recording: true)
+        actionToggle("Show the Quick Access card", .thumbnail, recording: true)
+        actionToggle("Open the recording editor", .edit, recording: true)
+
+        let ocr = card("After Text Capture (OCR)", in: stack, pair: right)
+        switchRow(toggle("Automatically copy text to clipboard", \.ocrAutoCopy, fallback: true), in: ocr)
+        weak var ocrNotification: ChromePopup?
+        let showCard = ToggleButton("Show result card at bottom right", isOn: settings.showsOCRCard) { [weak self] on in
+            let style: CaptureNotificationStyle = on ? .inApp : .off
+            self?.value.notifyOCR = style
+            ocrNotification?.selectItem(withTitle: style.rawValue)
+            self?.value.showCopiedText = on
+            self?.apply()
         }
-        let extras = NSStackView()
-        extras.orientation = .vertical
-        extras.alignment = .leading
-        extras.spacing = 12
-        lowerGeneral.addArrangedSubview(extras)
-        extras.widthAnchor.constraint(equalToConstant: 268).isActive = true
-        let pins = card("Pinned images", in: stack, pair: extras)
+        switchRow(showCard, in: ocr)
+        choices("Dismiss card", [("3 seconds", 3), ("5 seconds", 5), ("8 seconds", 8), ("Manual", 0)],
+                selected: Int(settings.ocrCardDelay ?? 0), in: ocr) { [weak self] seconds in
+            self?.value.ocrDismissSeconds = seconds
+            self?.apply()
+        }
+        rule(in: ocr)
+        switchRow(toggle("Join recognized lines", \.ocrJoinLines), in: ocr)
+        switchRow(toggle("Detect links in recognized text", \.ocrDetectLinks, fallback: true), in: ocr)
+        switchRow(toggle("Detect QR codes", \.ocrDetectQR, fallback: true), in: ocr)
+        let pins = card("Pinned images", in: stack, pair: right)
         switchRow(toggle("Round pin corners", \.pinRoundedCorners, fallback: true), in: pins)
         switchRow(toggle("Show pin shadow", \.pinShadow, fallback: true), in: pins)
         switchRow(toggle("Show pin border", \.pinBorder), in: pins)
-        let ocr = card("Text capture", in: stack, pair: extras)
-        switchRow(toggle("Join recognized lines", \.ocrJoinLines), in: ocr)
-        switchRow(toggle("Detect links in recognized text", \.ocrDetectLinks, fallback: true), in: ocr)
-        switchRow(toggle("Show copied text after OCR", \.showCopiedText, fallback: true), in: ocr)
         let notifications = card("Capture notifications", in: stack)
         let styles = CaptureNotificationStyle.allCases.map { ($0.rawValue, $0) }
         let notificationControls: [(String, WritableKeyPath<Settings, CaptureNotificationStyle?>, CaptureNotificationStyle)] = [
@@ -291,10 +312,15 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             ("Save notification", \.notifySave, .off)
         ]
         for (title, key, initial) in notificationControls {
-            choices(title, styles, selected: settings[keyPath: key] ?? initial, in: notifications) { [weak self] style in
+            let choice = choices(title, styles, selected: settings[keyPath: key] ?? initial, in: notifications) { [weak self] style in
+                if key == \Settings.notifyOCR {
+                    self?.value.showCopiedText = style == .inApp
+                    showCard.setOn(style == .inApp)
+                }
                 self?.value[keyPath: key] = style
                 self?.apply()
             }
+            if key == \Settings.notifyOCR { ocrNotification = choice }
         }
 
         let quick = settings.quickAccess ?? .standard
@@ -726,12 +752,12 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
         status.widthAnchor.constraint(lessThanOrEqualTo: shortcuts.widthAnchor, constant: -44).isActive = true
         showConflicts(conflicts)
         let root = NSView(frame: CGRect(origin: .zero, size: contentSize))
-        let images = ["Gear", "Keyboard", "TaskView", "Video", "Camera", "Pen", "Sliders", "Info"]
         let widths: [CGFloat] = [78, 82, 99, 83, 99, 82, 82, 70]
         navigation = tabs.tabViewItems.enumerated().map { index, item in
-            let chip = ChromeButton(item.label, glyph: images[index], width: widths[index], height: 49) { [weak self] in
+            let chip = ChromeButton(item.label, width: widths[index], height: 49) { [weak self] in
                 self?.changeTab(index)
             }
+            chip.fallbackSymbol = Self.tabSymbols[index]
             chip.iconAbove = true
             chip.focusRingType = .default
             chip.glyphSize = 17
@@ -900,6 +926,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate {
             value.pinRoundedCorners = nil
             value.pinShadow = nil
             value.pinBorder = nil
+            value.ocrAutoCopy = nil
+            value.ocrDismissSeconds = nil
+            value.ocrDetectQR = nil
             value.ocrJoinLines = nil
             value.ocrDetectLinks = nil
             value.showCopiedText = nil
@@ -1057,6 +1086,13 @@ private final class ToggleButton: ChromeButton {
         NSColor.white.setFill()
         NSBezierPath(ovalIn: CGRect(x: track.minX + 2 + 16 * thumb, y: track.minY + 2,
                                    width: 16, height: 16)).fill()
+    }
+
+    func setOn(_ on: Bool) {
+        thumbMotion.cancel()
+        state = on ? .on : .off
+        thumb = on ? 1 : 0
+        needsDisplay = true
     }
 
     @objc private func changeToggle() {

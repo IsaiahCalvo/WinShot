@@ -247,8 +247,12 @@ final class Round19ParityTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(recoveryImg.width, 720)
         XCTAssertLessThanOrEqual(session.status.frame.maxX, (panel.contentView?.bounds.width ?? 0) + 1)
 
-        // Uncover and match again, then pause/resume and finish via Done button.
+        // An unchanged restored pane should be exportable even before the next scroll.
         visible = true
+        for _ in 0..<80 where session.buttons["done"]?.title != "Done · Enter" {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(session.buttons["done"]?.title, "Done · Enter")
         offset = 120
         for _ in 0..<80 where !session.status.stringValue.contains("2 matched") { try await Task.sleep(for: .milliseconds(25)) }
         try XCTUnwrap(session.buttons["pause"]).performClick(nil)
@@ -348,9 +352,9 @@ final class Round19ParityTests: XCTestCase {
         let idleTitles = menu.items.map(\.title)
         // Grouped actions separated by separators, including submenus.
         XCTAssertTrue(menu.items.contains(where: \.isSeparatorItem))
-        for expected in ["Capture region", "Capture window", "Capture fullscreen", "Record screen",
-                         "Capture text (OCR)", "Scrolling capture", "More ways to capture",
-                         "Pins", "Recent captures", "History…", "Settings…", "Check for updates…", "Exit"] {
+        for expected in ["Capture Area", "Capture Window", "Capture Fullscreen", "Record Screen",
+                         "Capture Text (OCR)", "Scrolling Capture", "More ways to capture",
+                         "Pins", "Recent captures", "Capture History", "Settings…", "Check for updates…", "Quit WinShot"] {
             XCTAssertTrue(idleTitles.contains(expected), "Missing menu item: \(expected)")
         }
         XCTAssertFalse(idleTitles.contains("Stop recording"))
@@ -412,7 +416,7 @@ final class Round19ParityTests: XCTestCase {
         // Unbound command remains discoverable in menu bar and URL routing.
         let menu = NSMenu()
         app.menuNeedsUpdate(menu)
-        XCTAssertTrue(menu.items.contains { $0.title == "Capture region" })
+        XCTAssertTrue(menu.items.contains { $0.title == "Capture Area" })
         XCTAssertEqual(CommandRequest(url: try XCTUnwrap(URL(string: "winshot://capture-area")))?.command, .region)
 
         // Reset Shortcuts restores full default set.

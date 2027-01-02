@@ -126,10 +126,10 @@ final class WaveAScrollingTests: XCTestCase {
         scrolling.start()
         XCTAssertFalse(hud.pill.isHidden)
         XCTAssertEqual(panel.frame.height, ScrollCapsule.height)
-        XCTAssertEqual(panel.frame.width, ScrollCapsule.width(parts: [310, 140, 96, 70, 70, 100, 96]), accuracy: 1)
+        XCTAssertEqual(panel.frame.width, ScrollCapsule.width(parts: [310, 140, 96, 70, 100, 96]), accuracy: 1)
         XCTAssertEqual(panel.frame.width, hud.fittedWidth, accuracy: 1)
         XCTAssertEqual(scrolling.buttons.filter { !$0.value.isHidden }.keys.sorted(),
-                       ["auto", "cancel", "done", "pause", "speed"])
+                       ["auto", "cancel", "done", "pause"])
         XCTAssertEqual(scrolling.status.stringValue, "Scroll manually or choose an arrow and Auto-Scroll.")
     }
 
@@ -139,7 +139,7 @@ final class WaveAScrollingTests: XCTestCase {
         scrolling.buildChrome()
         let panel = try XCTUnwrap(scrolling.panel)
         let collapsed = panel.frame.width
-        let final = ScrollCapsule.width(parts: [310, 140, 96, 70, 70, 100, 96])
+        let final = ScrollCapsule.width(parts: [310, 140, 96, 70, 100, 96])
         scrolling.start()
         var widths: [CGFloat] = []
         let deadline = ContinuousClock.now + .seconds(2)

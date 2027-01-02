@@ -36,7 +36,7 @@ final class ScrollRoundTwoTests: XCTestCase {
             XCTAssertEqual(Int(wheel.vertical), v)
             XCTAssertEqual(Int(wheel.horizontal), h)
         }
-        XCTAssertEqual(ScrollCalibration(extent: 700).step, 87)
+        XCTAssertEqual(ScrollCalibration(extent: 700).step, 100)
     }
 
     func testPaneGeometryExcludesMessageRowsAndSplitsOnlyFullHeightRails() {
@@ -49,7 +49,135 @@ final class ScrollRoundTwoTests: XCTestCase {
         XCTAssertTrue(CaptureWindow.paneSized(rail, in: window))
     }
 
-    func testQueueKeepsOnePixelChangesInOrderAndReportsOverflow() async throws {
+    func test120HzBurstWithStalledConsumerStitchesEveryPixel() throws {
+        let queue = ScrollFrames(.zero)
+        let step = 8, count = 240
+        let first = try frame(0)
+        let session = try RustScroll(first: first, horizontal: false)
+        var latest = first
+        for tick in 1...count {
+            latest = try frame(tick * step)
+            queue.enqueue(latest)
+        }
+        var consumed = 0
+        while queue.hasPendingFrames {
+            let next = try XCTUnwrap(queue.read(latest: false))
+            guard case .moved = try session.track(next) else { return XCTFail("Lost overlap at frame \(consumed)") }
+            consumed += 1
+        }
+        XCTAssertLessThanOrEqual(consumed, 32)
+        XCTAssertTrue(try queue.read(latest: true) === latest)
+        let output = try session.finish()
+        XCTAssertEqual(output.height, 320 + count * step)
+        for offset in stride(from: 0, through: count * step, by: 320) {
+            let strip = try XCTUnwrap(output.cropping(to: CGRect(x: 0, y: offset, width: 320, height: 320)))
+            // Compare rendered RGBA, since the Rust export is BGRA.
+            let rgba = try XCTUnwrap(Images.context(320, 320))
+            rgba.draw(strip, in: CGRect(x: 0, y: 0, width: 320, height: 320))
+            XCTAssertTrue(ScrollFrameProbe.identical(try XCTUnwrap(rgba.makeImage()), try frame(offset)))
+        }
+    }
+
+    func test120HzRawStreamWithTenHzConsumer() async throws {
+        let width = 320, height = 320, step = 6, count = 240
+        let page = try Wave2.color(width, height + count * step) { x, y in
+            let hash = UInt64(y * 131 + x * 17 + 9) &* 0x9E3779B97F4A7C15
+            return (UInt8(truncatingIfNeeded: hash >> 30), UInt8(truncatingIfNeeded: hash >> 43), 72)
+        }
+        let pixels = try XCTUnwrap(page.dataProvider?.data)
+        let bytes = try XCTUnwrap(CFDataGetBytePtr(pixels))
+        let queue = ScrollFrames(.zero)
+        func send(_ tick: Int) {
+            queue.enqueueBGRA(bytes + tick * step * page.bytesPerRow, width: width, height: height, stride: page.bytesPerRow)
+        }
+        send(0)
+        let session = try RustScroll(first: XCTUnwrap(queue.read(latest: false)), horizontal: false)
+        var consumed = 0
+        func consume() throws {
+            let next = try XCTUnwrap(queue.read(latest: false))
+            guard case .moved = try session.track(next) else { return XCTFail("Lost overlap after \(consumed) reads") }
+            consumed += 1
+        }
+        let clock = ContinuousClock()
+        let start = clock.now
+        for tick in 1...count {
+            try await Task.sleep(until: start + .nanoseconds(tick * 1_000_000_000 / 120), clock: clock)
+            send(tick)
+            if tick.isMultiple(of: 12) { try consume() }
+        }
+        let elapsed = start.duration(to: clock.now) / .milliseconds(1)
+        while queue.hasPendingFrames { try consume() }
+        let output = try session.finish()
+        XCTAssertEqual(output.height, page.height)
+        XCTAssertLessThanOrEqual(consumed, 52)
+        XCTAssertEqual(try XCTUnwrap(output.dataProvider?.data) as Data, pixels as Data)
+        print("Scroll burst: \(count) callbacks over \(elapsed) ms, \(consumed) frames stitched")
+        withExtendedLifetime(pixels) {}
+    }
+
+    func testScrollbarRepaintDoesNotRelocateOrHideSmallScrolls() throws {
+        func page(_ offset: Int, bar: Bool) throws -> CGImage {
+            try Wave2.image(320, 320) { x, y in
+                if bar && x > 308 && y > 120 { return 205 }
+                return UInt8((17 * x + 43 * (y + offset)) % 173)
+            }
+        }
+        let first = try page(0, bar: false), last = try page(460, bar: true)
+        XCTAssertTrue(ScrollFrameProbe.transientRepaint(first: first, anchor: last,
+                                                        next: try page(460, bar: false)))
+        for step in [-460, -1, 1, 100] {
+            XCTAssertFalse(ScrollFrameProbe.transientRepaint(first: first, anchor: last,
+                                                             next: try page(460 + step, bar: false)))
+        }
+    }
+
+    func testTranslatedBodyCoveringHeaderIsNotAnotherScrollStep() throws {
+        func page(_ offset: Int, bounce: Int = 0) throws -> CGImage {
+            try Wave2.image(320, 320) { x, y in
+                if y < 72 - bounce { return 210 }
+                if y >= 280 { return 195 }
+                return UInt8((17 * x + 43 * (y + offset + bounce)) % 170)
+            }
+        }
+        let first = try page(0), anchor = try page(180)
+        for shift in [1, 2, 5, 8, 4, 1] {
+            XCTAssertTrue(ScrollFrameProbe.transientRepaint(first: first, anchor: anchor,
+                                                            next: try page(180, bounce: shift)))
+            XCTAssertFalse(ScrollFrameProbe.transientRepaint(first: first, anchor: anchor,
+                                                             next: try page(180 + shift)))
+        }
+        XCTAssertFalse(ScrollFrameProbe.transientRepaint(first: first, anchor: anchor,
+                                                         next: try page(222, bounce: 3)))
+    }
+
+    func testMarathonAndRapidFlickBounceReverse() throws {
+        let session = try RustScroll(first: frame(0), horizontal: false)
+        var last = 0
+        for offset in Array(stride(from: 40, through: 4000, by: 40)) + [4170, 4310, 4328, 4310, 4130, 3990] {
+            XCTAssertEqual(try session.track(frame(offset)), .moved(offset - last))
+            last = offset
+        }
+        XCTAssertEqual(try session.finish().height, 4648)
+    }
+
+    func testAdaptivePaceAcceleratesEasesAndRecovers() {
+        var pace = ScrollCalibration(extent: 840)
+        let first = pace.step
+        let initial = pace.quietTime(loading: false)
+        for _ in 0..<4 { pace.moved(pace.step, pixelExtent: 840) }
+        let fast = pace.step, quiet = pace.quietTime(loading: false)
+        XCTAssertGreaterThan(fast, first)
+        XCTAssertLessThan(quiet, initial)
+        XCTAssertGreaterThan(pace.quietTime(loading: true), initial)
+        pace.moved(fast, pixelExtent: 840, lagging: true)
+        XCTAssertLessThan(pace.step, fast)
+        XCTAssertGreaterThan(pace.quietTime(loading: false), quiet)
+        for _ in 0..<2 { pace.moved(pace.step, pixelExtent: 840) }
+        XCTAssertEqual(pace.step, fast)
+        XCTAssertEqual(pace.quietTime(loading: false), quiet)
+    }
+
+    func testQueueKeepsOnePixelChangesInOrderAndPreservesNewest() async throws {
         let queue = ScrollFrames(.zero)
         func sample(_ i: Int) throws -> CGImage {
             try Wave2.image(80, 80) { x, y in x == 0 && y == 0 ? UInt8(i) : 0 }
@@ -67,7 +195,7 @@ final class ScrollRoundTwoTests: XCTestCase {
         await producer.value
         XCTAssertTrue(try queue.read(latest: false) === b)
         for i in 3...35 { queue.enqueue(try sample(i)) }
-        XCTAssertThrowsError(try queue.read(latest: false))
+        XCTAssertTrue(ScrollFrameProbe.identical(try XCTUnwrap(queue.read(latest: true)), try sample(35)))
     }
 
     func testAutomaticCanReverseWithoutSwitchingAxesOrDuplicatingPixels() async throws {

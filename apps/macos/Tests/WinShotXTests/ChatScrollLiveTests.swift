@@ -48,8 +48,6 @@ final class ChatScrollLiveTests: Round18LiveCase {
         defer { capture.cancel() }
         try await wait("controls") { capture.panel != nil }
         capture.start()
-        capture.cycleSpeed()
-        XCTAssertEqual(capture.speed, .slow)
         let height = Int(box.height * CGFloat(SCContentFilter(desktopIndependentWindow: window).pointPixelScale))
         let start = CGPoint(x: window.frame.midX, y: window.frame.midY)
         CGWarpMouseCursorPosition(start)
@@ -64,8 +62,6 @@ final class ChatScrollLiveTests: Round18LiveCase {
         CGWarpMouseCursorPosition(start)
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertEqual(try fixture.position(across: false), held)
-        capture.cycleSpeed()
-        XCTAssertEqual(capture.speed, .medium)
         capture.togglePause()
         try await wait("resume") { ((try? fixture.position(across: false)) ?? 0) > (held ?? 0) }
         // This untagged wheel stays within the test process.

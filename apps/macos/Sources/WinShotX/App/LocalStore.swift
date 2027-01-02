@@ -44,6 +44,21 @@ struct Settings: Codable {
     var ocrJoinLines: Bool? = false
     var ocrDetectLinks: Bool? = true
     var showCopiedText: Bool?
+    var ocrAutoCopy: Bool?
+    var ocrDetectQR: Bool?
+    var ocrDismissSeconds: Int?
+    var ocrCardDelay: TimeInterval? {
+        switch ocrDismissSeconds {
+        case 0: nil
+        case 3: 3
+        case 8: 8
+        default: 5
+        }
+    }
+    var showsOCRCard: Bool {
+        // Honor either way older versions let users suppress the preview.
+        showCopiedText != false && (notifyOCR == nil || notifyOCR == .inApp)
+    }
     var historyRetentionDays: Int?
     var imageExportFormat: ImageExportFormat?
     var selector: SelectorPreferences?
@@ -84,6 +99,8 @@ struct Settings: Codable {
 
         case editorSnapping, editorDockLeft, editorZoomMode, launchAtStartup, morphIcons, windowsSnapshotRemainder
 
+        case ocrAutoCopy, ocrDetectQR, ocrDismissSeconds
+
         static let names = [
             "shortcuts", "after", "timer", "keepHistory", "historyLimit", "saveFolder",
             "recentColors", "previousRegion", "quickAccess", "filenameTemplate", "filenameCounter", "downscaleHiDPI",
@@ -95,6 +112,7 @@ struct Settings: Codable {
             "gifFPS", "gifWidth", "gifPaletteSize", "optimizeGIFs", "recordingCountdown", "showRecordingControls",
             "showRecordingTimer", "measureTolerance", "trimWindowShadow", "notifyOCR", "notifyCopy", "notifySave",
             "editorSnapping", "editorDockLeft", "editorZoomMode", "launchAtStartup", "morphIcons", "windowsSnapshotRemainder",
+            "ocrAutoCopy", "ocrDetectQR", "ocrDismissSeconds",
         ]
 
         var stringValue: String { Self.names[rawValue] }

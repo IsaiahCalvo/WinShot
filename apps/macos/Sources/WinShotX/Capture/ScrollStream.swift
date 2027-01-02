@@ -56,14 +56,14 @@ enum ScrollCorners {
 final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let crop: CGRect
     private let lock = NSLock()
-    private var pending: [CGImage] = []
+    private var pending: [(tick: UInt64, image: CGImage)] = []
+    private var tick: UInt64 = 0
     private var last: CGImage?
     // Only the serial producer uses these. When a mail pane needs corner
     // repair, compare against its original pixels on the next callback.
     private weak var roundedFrame: CGImage?
     private var originalCorners = Data()
     private var failed = false
-    private var overflow = false
     private var paused = false
     private var ticket: UInt64 = 0
     private var waiting: CheckedContinuation<Void, Never>?
@@ -73,21 +73,25 @@ final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     // Single producer (SCStream's serial callback), single consumer. Never
     // hold the lock while comparing pixels or running the stitcher.
     func enqueue(_ image: CGImage) {
-        let prior = lock.withLock { pending.last ?? last }
+        let prior = lock.withLock { pending.last?.image ?? last }
         if let prior, ScrollFrameProbe.identical(prior, image) { return }
         append(image)
     }
 
     private func append(_ image: CGImage) {
         lock.withLock {
-            guard !paused, !overflow else { return }
+            guard !paused else { return }
+            tick &+= 1
             let capacity = min(32, max(2, (192 << 20) / max(1, image.bytesPerRow * image.height)))
-            if pending.count >= capacity {
-                // Never silently skip a distinct frame. End the run explicitly
-                // if a stalled consumer exhausts the memory budget.
-                overflow = true
-            } else {
-                pending.append(image)
+            pending.append((tick, image))
+            // Keep the oldest bridge to the consumer and the newest sample.
+            // Merge the shortest adjacent pair of intervals, spreading skips
+            // over the burst instead of opening a single gap at either end.
+            while pending.count > capacity {
+                let remove = (1..<(pending.count - 1)).min { a, b in
+                    pending[a + 1].tick - pending[a - 1].tick < pending[b + 1].tick - pending[b - 1].tick
+                }!
+                pending.remove(at: remove)
             }
             wake()
         }
@@ -120,7 +124,7 @@ final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     func waitForFrame(milliseconds: Int) async {
         await withCheckedContinuation { continuation in
             lock.withLock {
-                guard pending.isEmpty, !failed, !overflow, !paused else { continuation.resume(); return }
+                guard pending.isEmpty, !failed, !paused else { continuation.resume(); return }
                 ticket &+= 1
                 let id = ticket
                 waiting = continuation
@@ -132,17 +136,14 @@ final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
         }
     }
 
-    enum QueueError: Error { case overflow }
-
     func read(latest: Bool) throws -> CGImage? {
         try lock.withLock {
-            if overflow { throw QueueError.overflow }
             guard !failed else { throw WinShotError.message("The scroll stream stopped.") }
             if latest {
-                last = pending.last ?? last
+                last = pending.last?.image ?? last
                 pending.removeAll(keepingCapacity: true)
             } else if !pending.isEmpty {
-                last = pending.removeFirst()
+                last = pending.removeFirst().image
             }
             return last
         }
@@ -178,7 +179,7 @@ final class ScrollFrames: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
     func enqueueBGRA(_ origin: UnsafeRawPointer, width: Int, height: Int, stride: Int) {
         let row = width * 4, size = row * height
         let corner = 64, edge = corner * 4
-        let prior = lock.withLock { pending.last ?? last }
+        let prior = lock.withLock { pending.last?.image ?? last }
         if let prior, prior.width == width, prior.height == height, prior.bytesPerRow == row,
            let data = prior.dataProvider?.data, CFDataGetLength(data) >= size,
            let bytes = CFDataGetBytePtr(data) {
@@ -305,8 +306,6 @@ final class ScrollStream {
                 }
                 try Task.checkCancellation()
                 if let image = try frames.read(latest: latest) { return image }
-            } catch ScrollFrames.QueueError.overflow {
-                throw ScrollFrames.QueueError.overflow
             } catch is CancellationError { throw CancellationError() }
             catch { /* A stopped stream can still be captured by the screenshot API. */ }
             await stop()

@@ -57,6 +57,15 @@ struct TextResult {
 }
 
 enum TextRecognition {
+    // Lazy initialization starts one real Vision pass on first OCR selection.
+    // The foreground read can always proceed, even on a very short drag.
+    private static let warmup = Task.detached(priority: .userInitiated) {
+        (try? read(fixture(), rotations: false))?.text.isEmpty == false
+    }
+
+    @discardableResult
+    static func prewarm() -> Task<Bool, Never> { warmup }
+
     private static let requestLock = NSLock()
     private static var spareRequests: Requests?
     private struct Requests {
@@ -218,7 +227,7 @@ enum TextRecognition {
     }
 
     static func read(_ image: CGImage, rotations: Bool = true, joined: Bool = false, detectLinks: Bool = true,
-                     language: String? = nil) throws -> TextResult {
+                     language: String? = nil, detectQR: Bool = true) throws -> TextResult {
         let pool = language == nil ? requests() : Requests()
         let request = pool.text
         let qr = pool.qr
@@ -230,12 +239,8 @@ enum TextRecognition {
             }
         }
         let handler = VNImageRequestHandler(cgImage: image)
-        let barcodeError: Error?
-        do {
-            try handler.perform([qr])
-            barcodeError = nil
-        } catch { barcodeError = error }
-        let barcodes = barcodeError == nil ? qr.results ?? [] : []
+        var barcodes: [VNBarcodeObservation] = []
+        if detectQR, (try? handler.perform([qr])) != nil { barcodes = qr.results ?? [] }
         var chosen: [RecognizedLine] = []
         var textError: Error?
         do {
@@ -284,11 +289,11 @@ enum TextRecognition {
         }
         let string = chosen.map(\.text).joined(separator: joined ? " " : "\n")
         var codes: [String] = []
-        if let decoded = try? RustCore.decodeQR(image) { codes.append(decoded) }
+        if detectQR, let decoded = try? RustCore.decodeQR(image) { codes.append(decoded) }
         for code in barcodes.compactMap(\.payloadStringValue) where !codes.contains(code) {
             codes.append(code)
         }
-        if codes.isEmpty, string.isEmpty, let decoded = try? RustCore.decodeQR(image, deep: true) {
+        if detectQR, codes.isEmpty, string.isEmpty, let decoded = try? RustCore.decodeQR(image, deep: true) {
             codes.append(decoded)
         }
         if codes.isEmpty, string.isEmpty, let textError { throw textError }

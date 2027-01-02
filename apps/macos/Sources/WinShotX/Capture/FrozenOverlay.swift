@@ -577,6 +577,7 @@ class SelectorView: NSView, FrameReleasing {
                 }
                 guard mode != item.2 else { return }
                 mode = item.2
+                if mode == .ocr { TextRecognition.prewarm() }
                 if mode == .window {
                     pinned = nil
                     updateHover()

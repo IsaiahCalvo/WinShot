@@ -6,6 +6,7 @@ final class Toast: NSObject {
     struct Action {
         let title: String
         var primary = false
+        var copyFeedback = false
         let run: () -> Void
     }
 
@@ -17,6 +18,9 @@ final class Toast: NSObject {
     let message: String
     private(set) var buttons: [ChromeButton] = []
     private(set) var checkbox: ChromeCheckbox?
+    private(set) var closeButton: ChromeButton?
+    private(set) var escapeKeys: HoverKeys?
+    private var feedback: Task<Void, Never>?
     private var checked: ((Bool) -> Void)?
     private var timer: Timer?
     private var remaining: TimeInterval?
@@ -26,13 +30,21 @@ final class Toast: NSObject {
     @discardableResult
     static func show(_ title: String, message: String = "", actions: [Action] = [],
                      checkbox: (title: String, changed: (Bool) -> Void)? = nil,
-                     duration: TimeInterval? = defaultDuration, above anchor: CGRect? = nil) -> Toast {
+                     duration: TimeInterval? = defaultDuration, above anchor: CGRect? = nil,
+                     ocrSummary: String? = nil) -> Toast {
         current?.close()
-        let toast = Toast(title: title, message: message, actions: actions, checkbox: checkbox)
+        let toast = Toast(title: title, message: message, actions: actions, checkbox: checkbox, ocrSummary: ocrSummary)
         current = toast
-        toast.present(above: anchor)
         toast.remaining = duration
-        toast.scheduleDismissal()
+        toast.present(above: anchor)
+        if ocrSummary != nil {
+            let keys = HoverKeys()
+            keys.keepsOnAppSwitch = true
+            keys.idleLimit = .zero
+            keys.arm(["escape": { [weak toast] in toast?.close() }])
+            toast.escapeKeys = keys
+        }
+        if !toast.panel.frame.contains(NSEvent.mouseLocation) || ocrSummary == nil { toast.scheduleDismissal() }
         return toast
     }
 
@@ -49,7 +61,7 @@ final class Toast: NSObject {
     }
 
     private init(title: String, message: String, actions: [Action],
-                 checkbox box: (title: String, changed: (Bool) -> Void)?) {
+                 checkbox box: (title: String, changed: (Bool) -> Void)?, ocrSummary: String?) {
         self.title = title
         self.message = message
         panel = NSPanel(contentRect: CGRect(x: 0, y: 0, width: 360, height: 60),
@@ -73,25 +85,45 @@ final class Toast: NSObject {
         stack.translatesAutoresizingMaskIntoConstraints = false
         let heading = ShippedChrome.label(title, size: 13, weight: .semibold)
         heading.lineBreakMode = .byTruncatingTail
-        stack.addArrangedSubview(heading)
-        heading.widthAnchor.constraint(lessThanOrEqualToConstant: 332).isActive = true
+        if ocrSummary != nil {
+            let icon = NSImageView()
+            icon.image = NSImage(systemSymbolName: "text.viewfinder", accessibilityDescription: "Text capture")
+            icon.contentTintColor = ShippedChrome.accent
+            icon.symbolConfiguration = .init(pointSize: 16, weight: .semibold)
+            let close = ChromeButton("Dismiss", width: 26, height: 26, glyphOnly: true) { [weak self] in self?.close() }
+            close.fallbackSymbol = "xmark"
+            close.glyphSize = 12
+            close.radius = 13
+            close.face = ShippedChrome.raised
+            closeButton = close
+            let header = NSStackView(views: [icon, heading, NSView(), close])
+            header.spacing = 8
+            stack.addArrangedSubview(header)
+            header.widthAnchor.constraint(equalToConstant: 332).isActive = true
+        } else {
+            stack.addArrangedSubview(heading)
+            heading.widthAnchor.constraint(lessThanOrEqualToConstant: 332).isActive = true
+        }
         if !message.isEmpty {
             let body = ShippedChrome.label(message, size: 12, color: ShippedChrome.muted)
             body.lineBreakMode = .byTruncatingTail
-            body.maximumNumberOfLines = 4
+            body.maximumNumberOfLines = ocrSummary == nil ? 4 : 3
             body.cell?.wraps = true
             body.cell?.truncatesLastVisibleLine = true
             body.preferredMaxLayoutWidth = 332
             stack.addArrangedSubview(body)
             body.widthAnchor.constraint(equalToConstant: 332).isActive = true
         }
+        if let ocrSummary, !ocrSummary.isEmpty {
+            stack.addArrangedSubview(ShippedChrome.label(ocrSummary, size: 11, color: ShippedChrome.muted))
+        }
         if !actions.isEmpty {
             let row = NSStackView()
             row.spacing = 8
             for action in actions {
-                let width = ceil((action.title as NSString).size(withAttributes: [.font: ShippedChrome.font(12)]).width) + 28
+                let width = max(action.copyFeedback ? 78 : 0, ceil((action.title as NSString).size(withAttributes: [.font: ShippedChrome.font(12)]).width) + 28)
                 let button = ChromeButton(action.title, width: width, height: 26) { [weak self] in
-                    self?.close()
+                    if action.copyFeedback { self?.showCopied(action.title) } else { self?.close() }
                     action.run()
                 }
                 button.font = ShippedChrome.font(12)
@@ -116,7 +148,11 @@ final class Toast: NSObject {
         root.layer?.cornerRadius = 12
         root.layer?.borderColor = ShippedChrome.line.cgColor
         root.layer?.borderWidth = 1
-        if !actions.isEmpty || box != nil {
+        if ocrSummary != nil {
+            ShippedChrome.clipCorners(of: root, radius: 16)
+            root.layer?.backgroundColor = ShippedChrome.chrome.withAlphaComponent(0.96).cgColor
+        }
+        if !actions.isEmpty || box != nil || ocrSummary != nil {
             root.hover = { [weak self] inside in
                 if inside { self?.pauseDismissal() } else { self?.scheduleDismissal() }
             }
@@ -133,6 +169,15 @@ final class Toast: NSObject {
         stack.bottomAnchor.constraint(equalTo: root.bottomAnchor).isActive = true
         panel.setContentSize(size)
         panel.contentView = root
+    }
+
+    private func showCopied(_ title: String) {
+        feedback?.cancel()
+        for button in buttons { button.displayTitle = button.title == title ? "Copied" : nil }
+        feedback = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
+            self?.buttons.forEach { $0.displayTitle = nil }
+        }
     }
 
     private func pauseDismissal() {
@@ -154,11 +199,15 @@ final class Toast: NSObject {
     }
 
     private func present(above anchor: CGRect?) {
-        let screen = anchor.flatMap { rect in NSScreen.screens.first { $0.frame.intersects(rect) } } ?? NSScreen.main
+        let screen = anchor.flatMap { rect in NSScreen.screens.first { $0.frame.intersects(rect) } }
+            ?? (closeButton == nil ? nil : NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) })
+            ?? NSScreen.main
         let area = screen?.visibleFrame ?? .zero
         let size = panel.frame.size
         var origin = CGPoint(x: area.midX - size.width / 2, y: area.minY + 24)
-        if let anchor {
+        if closeButton != nil {
+            origin = CGPoint(x: area.maxX - size.width - 16, y: area.minY + 16)
+        } else if let anchor {
             origin = CGPoint(x: anchor.midX - size.width / 2, y: anchor.maxY + 10)
         }
         origin.x = max(area.minX + 8, min(area.maxX - size.width - 8, origin.x))
@@ -170,6 +219,10 @@ final class Toast: NSObject {
     @objc private func toggle(_ sender: NSButton) { checked?(sender.state == .on) }
 
     func close() {
+        feedback?.cancel()
+        escapeKeys?.disarm()
+        remaining = nil
+        deadline = nil
         timer?.invalidate()
         timer = nil
         panel.orderOut(nil)

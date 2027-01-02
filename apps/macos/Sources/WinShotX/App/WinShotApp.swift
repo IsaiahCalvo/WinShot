@@ -94,31 +94,58 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         show(WelcomeWindow(shortcuts: settings.shortcuts) { [weak self] in self?.run(CommandRequest($0)) })
     }
 
+    static let menuSymbols: [Command: String] = [
+        .allInOne: "camera.viewfinder", .region: "rectangle.dashed", .previous: "arrow.counterclockwise",
+        .fullscreen: "display", .window: "macwindow", .timer: "timer", .scrolling: "arrow.up.and.down.text.horizontal",
+        .record: "video", .recordDisplay: "video.badge.plus", .ocr: "text.viewfinder",
+        .color: "eyedropper", .measure: "ruler", .history: "clock.arrow.circlepath", .open: "photo",
+        .restore: "arrow.uturn.backward.square", .settings: "gearshape", .exit: "power",
+        .windowBackground: "macwindow.on.rectangle", .display: "display.2", .regionTimer: "timer",
+        .scrollLeft: "arrow.left", .scrollDown: "arrow.down", .scrollHorizontal: "arrow.right",
+        .scrollUp: "arrow.up", .clipboard: "clipboard", .pin: "pin", .togglePins: "eye", .closePins: "xmark.square"
+    ]
+
+    enum MenuIcon: String, CaseIterable {
+        case app = "camera", recording = "record.circle", update = "arrow.down.circle", stop = "stop.circle"
+        case more = "ellipsis.circle", desktop = "desktopcomputer", pin = "pin", unlock = "lock.open"
+        case recent = "photo.stack", colors = "paintpalette", check = "arrow.triangle.2.circlepath"
+        case about = "info.circle", video = "film", color = "circle.fill"
+
+        func action(_ title: String, run: @escaping () -> Void) -> NSMenuItem {
+            let item = PropertyMenuItem(title: title, run: run)
+            apply(to: item)
+            return item
+        }
+
+        func apply(to item: NSMenuItem) {
+            item.image = NSImage(systemSymbolName: rawValue, accessibilityDescription: item.title)
+        }
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menuNeedsItems else { return }
         menuNeedsItems = false
         menu.removeAllItems()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-        menu.addItem(withTitle: "WinShot X \(version)", action: nil, keyEquivalent: "")
+        MenuIcon.app.apply(to: menu.addItem(withTitle: "WinShot X \(version)", action: nil, keyEquivalent: ""))
         if recorder != nil {
-            menu.addItem(withTitle: "Status: Recording", action: nil, keyEquivalent: "")
+            MenuIcon.recording.apply(to: menu.addItem(withTitle: "Status: Recording", action: nil, keyEquivalent: ""))
         }
         if let available = startup.availableUpdateVersion {
             let handoff = ReleaseCheck.handoff(for: available)
-            menu.addItem(PropertyMenuItem(title: "Update available: WinShot X \(available)…") { [weak self] in
+            menu.addItem(MenuIcon.update.action("Update available: WinShot X \(available)…") { [weak self] in
                 self?.openURL(handoff.url)
             })
         }
         menu.addItem(.separator())
         add([
-            (.region, "Capture region"),
-            (.window, "Capture window"),
-            (.fullscreen, "Capture fullscreen"),
-            (.previous, "Capture previous region"),
-            (.timer, "Capture fullscreen (self-timer)"),
-            (.allInOne, "All-in-one…"),
-            (.measure, "Measure on screen"),
-            (.color, "Pick screen color")
+            (.allInOne, "All-in-One"),
+            (.region, "Capture Area"),
+            (.previous, "Capture Previous Area"),
+            (.fullscreen, "Capture Fullscreen"),
+            (.window, "Capture Window"),
+            (.timer, "Capture Fullscreen (Self-Timer)"),
+            (.scrolling, "Scrolling Capture")
         ], to: menu)
         let more = NSMenu()
         add([
@@ -131,33 +158,39 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
             (.scrollUp, "Scrolling capture (upward)"),
             (.clipboard, "Open clipboard image")
         ], to: more)
-        submenu("More ways to capture", more, to: menu)
+        submenu("More ways to capture", .more, more, to: menu)
         menu.addItem(.separator())
         add([
-            (.record, "Record screen"),
-            (.recordDisplay, "Record display…")
+            (.record, "Record Screen"),
+            (.recordDisplay, "Record Display…")
         ], to: menu)
         if recorder != nil {
-            menu.addItem(PropertyMenuItem(title: "Stop recording") { [weak self] in
+            menu.addItem(MenuIcon.stop.action("Stop recording") { [weak self] in
                 if let self { finishRecord(discard: false, gif: recordingGIF) }
             })
         }
         add([
-            (.ocr, "Capture text (OCR)"),
-            (.scrolling, "Scrolling capture")
+            (.ocr, "Capture Text (OCR)"),
+            (.color, "Color Picker"),
+            (.measure, "Measure")
         ], to: menu)
         menu.addItem(.separator())
         add([
-            (.open, "Open image…"),
-            (.restore, "Restore recently closed")
+            (.history, "Capture History"),
+            (.open, "Open Image…")
         ], to: menu)
+        let history = store.load("history.json", fallback: [HistoryItem]())
+        if lastCapture != nil || (quickAccess?.recentlyClosedCount ?? 0) > 0 || !history.isEmpty {
+            add(.restore, "Restore Last Overlay", to: menu)
+        }
         let desktopIcons = PropertyMenuItem(title: desktopIconCover.isShowing ? "Show desktop icons" : "Hide desktop icons") { [weak self] in
             self?.toggleDesktopIcons()
         }
         desktopIcons.toolTip = "Show or hide Finder icons on the desktop."
+        MenuIcon.desktop.apply(to: desktopIcons)
         menu.addItem(desktopIcons)
         let pinned = NSMenu()
-        pinned.addItem(PropertyMenuItem(title: "Pin an image…") { [weak self] in
+        pinned.addItem(MenuIcon.pin.action("Pin an image…") { [weak self] in
             let dialog = NSOpenPanel()
             dialog.allowedContentTypes = [.image]
             NSApp.activate(ignoringOtherApps: true)
@@ -171,11 +204,11 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         ], to: pinned)
         let unlock = NSMenuItem(title: "Unlock pinned windows", action: #selector(unlockPins), keyEquivalent: "")
         unlock.target = self
+        MenuIcon.unlock.apply(to: unlock)
         pinned.addItem(unlock)
-        submenu("Pins", pinned, to: menu)
+        submenu("Pins", .pin, pinned, to: menu)
         let recent = NSMenu()
-        for item in store.load("history.json", fallback: [HistoryItem]())
-            .lazy.filter({ FileManager.default.fileExists(atPath: self.store.url(for: $0).path) }).prefix(8) {
+        for item in history.lazy.filter({ FileManager.default.fileExists(atPath: self.store.url(for: $0).path) }).prefix(8) {
             let url = store.url(for: item)
             let entry = PropertyMenuItem(title: HistoryWindow.label(item)) { [weak self] in self?.openFile(url) }
             if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
@@ -185,26 +218,24 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
                ] as CFDictionary) {
                 entry.image = Images.appKit(preview)
             } else {
-                entry.image = NSImage(systemSymbolName: "film", accessibilityDescription: "Recording")
+                MenuIcon.video.apply(to: entry)
             }
             recent.addItem(entry)
         }
-        if recent.items.isEmpty { recent.addItem(withTitle: "No captures yet", action: nil, keyEquivalent: "") }
-        submenu("Recent captures", recent, to: menu)
-        if !settings.recentColors.isEmpty { submenu("Recent colors", recentColors(), to: menu) }
+        if recent.items.isEmpty {
+            MenuIcon.recent.apply(to: recent.addItem(withTitle: "No captures yet", action: nil, keyEquivalent: ""))
+        }
+        submenu("Recent captures", .recent, recent, to: menu)
+        if !settings.recentColors.isEmpty { submenu("Recent colors", .colors, recentColors(), to: menu) }
         menu.addItem(.separator())
-        add([
-            (.history, "History…"),
-            (.settings, "Settings…")
-        ], to: menu)
-        menu.addItem(.separator())
-        menu.addItem(PropertyMenuItem(title: "Check for updates…") { [weak self] in
+        add(.settings, "Settings…", to: menu)
+        menu.addItem(MenuIcon.check.action("Check for updates…") { [weak self] in
             self?.showSettings(checkForUpdates: true)
         })
-        menu.addItem(PropertyMenuItem(title: "About WinShot…") { [weak self] in
+        menu.addItem(MenuIcon.about.action("About WinShot…") { [weak self] in
             self?.showSettings(about: true)
         })
-        add(.exit, "Exit", to: menu)
+        add(.exit, "Quit WinShot", to: menu)
     }
 
     private func recentColors() -> NSMenu {
@@ -212,15 +243,18 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         for color in settings.recentColors {
             let item = NSMenuItem(title: color.hex, action: #selector(recentColor(_:)), keyEquivalent: "")
             item.target = self
+            MenuIcon.color.apply(to: item)
+            item.image = item.image?.withSymbolConfiguration(.init(paletteColors: [color.appKit]))
             item.representedObject = color
             menu.addItem(item)
         }
-        if menu.items.isEmpty { menu.addItem(withTitle: "No recent colors", action: nil, keyEquivalent: "") }
+
         return menu
     }
 
-    @inline(never) private func submenu(_ title: String, _ child: NSMenu, to menu: NSMenu) {
+    @inline(never) private func submenu(_ title: String, _ icon: MenuIcon, _ child: NSMenu, to menu: NSMenu) {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        icon.apply(to: item)
         item.submenu = child
         menu.addItem(item)
     }
@@ -233,18 +267,8 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         let item = NSMenuItem(title: title, action: #selector(menuAction(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = command
-        let glyphs: [Command: String] = [
-            .region: "SelectBox", .window: "TaskView", .fullscreen: "FitScreen", .previous: "Redo",
-            .timer: "Counter", .allInOne: "Shapes", .measure: "Sliders", .color: "Eyedropper",
-            .record: "Video", .recordDisplay: "Video", .ocr: "ExtractText", .scrolling: "Layers",
-            .open: "AddImage", .restore: "Undo", .pin: "Pin", .history: "Photo", .settings: "Gear",
-            .windowBackground: "Background", .display: "FitPage", .regionTimer: "Counter",
-            .scrollLeft: "Layers", .scrollDown: "Layers", .scrollHorizontal: "Layers", .scrollUp: "Layers", .clipboard: "Paste"
-        ]
-        if let glyph = glyphs[command], let image = ShippedGlyph.image(glyph) {
-            let template = image.copy() as? NSImage
-            template?.isTemplate = true
-            item.image = template
+        if let symbol = Self.menuSymbols[command] {
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         }
         if let shortcut = settings.shortcuts[command] {
             if let key = shortcut.menuKeyEquivalent {
@@ -498,6 +522,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
 
     func capture(_ request: CommandRequest, receiveImage: ((CGImage) throws -> Void)? = nil) async throws {
         let command = request.command
+        if Toast.current?.closeButton != nil { Toast.dismiss() }
         let isTimer = command == .timer || command == .regionTimer
         let delay = request.delay ?? (isTimer ? settings.timer : nil)
         if command != .regionTimer, let delay { try await countdown(min(60, max(1, delay))) }
@@ -1464,8 +1489,9 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         let joined = settings.ocrJoinLines ?? false
         let links = settings.ocrDetectLinks ?? true
         let language = settings.ocrLanguage
+        let qr = settings.ocrDetectQR ?? true
         return try await Task.detached {
-            try TextRecognition.read(image, joined: joined, detectLinks: links, language: language)
+            try TextRecognition.read(image, joined: joined, detectLinks: links, language: language, detectQR: qr)
         }.value
     }
 
@@ -1473,7 +1499,6 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         let card = quickAccess?.textCard
         Task {
             do { try await copyRecognizedText(image, card: card) }
-            catch is NothingRecognized where card?.window?.isVisible == true { card?.flash("No text found") }
             catch { report(error) }
         }
     }
@@ -1481,6 +1506,7 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     func recognizeRegion(_ displays: [FrozenDisplay]) async throws {
+        TextRecognition.prewarm()
         let preferences = settings.selector ?? .standard
         let hideIcons = settings.hideDesktopIcons == true
         let refresh: ((CGDirectDisplayID) async throws -> CGImage)? = preferences.freezeScreen == false ? { id in
@@ -1515,45 +1541,38 @@ final class WinShotApp: NSObject, FeatureDelegate, UNUserNotificationCenterDeleg
         try Task.checkCancellation()
         let joined = settings.ocrJoinLines ?? false
         let text = result.clipboardText(joined: joined)
-        guard !text.isEmpty else { throw NothingRecognized() }
-        putString(text)
-        let showText = settings.showCopiedText != false
-        let style = settings.notifyOCR ?? (showText ? .inApp : .off)
-        let link = result.linksEnabled ? TextResult.openableLink(text) : nil
-        // A link is a decision, so it gets the banner; anything else from a card answers on the card.
-        if let card, link == nil, card.window?.isVisible == true {
-            card.flash(result.copiedTitle)
-        } else if style == .inApp && showText {
-            showRecognized(result, joined: joined, link: link, anchor: anchor)
-        } else {
-            notify("Text Copied", style: style)
-        }
-    }
-
-    private func showRecognized(_ result: TextResult, joined: Bool, link: URL?, anchor: CGRect?) {
+        let copied = !text.isEmpty && settings.ocrAutoCopy != false
+        if copied { putString(text) }
         guard !quitPending else { return }
-        let text = result.clipboardText(joined: joined)
-        let preview = text.count > 80 ? String(text.prefix(80)) + "..." : text
-        if let link {
-            Toast.show(result.copiedTitle, message: preview,
-                       actions: [Toast.Action(title: "Open link", primary: true) { [weak self] in self?.openURL(link) },
-                                 Toast.Action(title: "Don't open") {}],
-                       checkbox: ("Don't detect links", { [weak self] dontDetect in
-                           self?.settings.ocrDetectLinks = !dontDetect
-                           self?.persist()
-                       }), duration: nil, above: anchor)
+        let title = text.isEmpty ? "No text found" : copied ? "Text copied" : "Text captured"
+        if settings.notifyOCR == .system { notify(copied ? "Text Copied" : title, style: .system) }
+        guard settings.showsOCRCard else {
+            if copied { card?.flash(result.copiedTitle) }
             return
         }
         var actions: [Toast.Action] = []
-        if result.lines.count >= 2 {
-            actions = [Toast.Action(title: joined ? "Add breaks" : "Cut breaks") { [weak self] in
-                guard let self else { return }
-                putString(result.clipboardText(joined: !joined))
-                showRecognized(result, joined: !joined, link: nil, anchor: anchor)
-            }]
+        var checkbox: (title: String, changed: (Bool) -> Void)?
+        if !text.isEmpty {
+            actions = [
+                Toast.Action(title: "Copy", primary: true, copyFeedback: true) { [weak self] in
+                    self?.putString(result.clipboardText(joined: false))
+                },
+                Toast.Action(title: "Copy 1-Line", copyFeedback: true) { [weak self] in
+                    self?.putString(text.split(whereSeparator: \.isNewline).joined(separator: " "))
+                }
+            ]
+            if result.linksEnabled, let link = TextResult.openableLink(text) {
+                actions.append(Toast.Action(title: "Open link") { [weak self] in self?.openURL(link) })
+                checkbox = ("Don't detect links", { [weak self] disabled in
+                    self?.settings.ocrDetectLinks = !disabled
+                    self?.persist()
+                })
+            }
         }
-        Toast.show(result.copiedTitle, message: preview, actions: actions,
-                   duration: actions.isEmpty ? Toast.defaultDuration : 8, above: anchor)
+        let count = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+        let summary = text.isEmpty ? "" : "\(text.count) characters · \(count) \(count == 1 ? "line" : "lines")"
+        Toast.show(title, message: String(text.prefix(500)), actions: actions, checkbox: checkbox,
+                   duration: settings.ocrCardDelay, above: anchor, ocrSummary: summary)
     }
 
     private func notify(_ title: String, style: CaptureNotificationStyle) {

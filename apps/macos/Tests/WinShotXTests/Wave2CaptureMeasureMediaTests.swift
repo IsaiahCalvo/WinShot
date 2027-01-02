@@ -642,7 +642,7 @@ final class Wave2ColorTests: XCTestCase {
     }
 }
 
-/// Scrolling capture: explicit start, live preview, pause, speed, pointer gate, axis and time limit.
+/// Scrolling capture: explicit start, live preview, pause, pacing, pointer gate, axis and time limit.
 @MainActor
 final class Wave2ScrollTests: XCTestCase {
     override func setUp() async throws { _ = NSApplication.shared }
@@ -722,7 +722,7 @@ final class Wave2ScrollTests: XCTestCase {
         let run = Task { try await session.run() }
         try await Task.sleep(for: .milliseconds(100))
         session.start()
-        XCTAssertEqual(session.buttons.filter { !$0.value.isHidden }.keys.sorted(), ["auto", "cancel", "done", "pause", "speed"])
+        XCTAssertEqual(session.buttons.filter { !$0.value.isHidden }.keys.sorted(), ["auto", "cancel", "done", "pause"])
         try await until { session.preview.extent == 160 }
         page.offset = 60
         try await until { session.preview.extent == 220 }
@@ -752,13 +752,35 @@ final class Wave2ScrollTests: XCTestCase {
         _ = try await run.value
     }
 
-    func testAutoScrollWaitsForThePointerAndKeepsToTheChosenSpeed() async throws {
+    func testRapidRestartAndUnscrollablePane() async throws {
+        let page = try Page(start: 1200)
+        for _ in 0..<5 {
+            let session = capture(page)
+            let run = Task { try await session.run() }
+            try await until { session.panel != nil }
+            session.start(auto: true)
+            XCTAssertNil(session.buttons["speed"])
+            session.cancel()
+            let result = try await run.value
+            XCTAssertNil(result)
+            XCTAssertNil(session.panel)
+            XCTAssertNil(session.previewPanel)
+        }
+        let session = capture(page)
+        let run = Task { try await session.run() }
+        try await until { session.panel != nil }
+        session.start(auto: true)
+        try await until { !session.automatic }
+        XCTAssertEqual(session.status.stringValue, "No movement · Try manual scrolling")
+        session.done()
+        let image = try await run.value
+        XCTAssertEqual(image?.height, 160)
+    }
+
+    func testAutoScrollWaitsForThePointerAndStartsCalibrated() async throws {
         let page = try Page()
         page.inside = false
         let session = capture(page)
-        XCTAssertEqual(session.speed, .fast)
-        session.cycleSpeed()
-        XCTAssertEqual(session.speed, .slow)
         let run = Task { try await session.run() }
         try await Task.sleep(for: .milliseconds(100))
         session.start(auto: true)
@@ -766,9 +788,7 @@ final class Wave2ScrollTests: XCTestCase {
         XCTAssertTrue(page.posts.isEmpty)
         page.inside = true
         try await until { !page.posts.isEmpty }
-        XCTAssertEqual(page.posts.first.map { abs($0) }, Int32(ScrollSpeed.slow.cap(53)))
-        session.cycleSpeed()
-        XCTAssertEqual(session.speed, .medium)
+        XCTAssertEqual(page.posts.first.map { abs($0) }, Int32(ScrollCalibration(extent: 160).step))
         session.cancel()
         _ = try await run.value
     }

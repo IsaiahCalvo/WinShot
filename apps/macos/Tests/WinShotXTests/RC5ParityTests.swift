@@ -10,12 +10,13 @@ final class RC5ParityTests: XCTestCase {
         let root = try XCTUnwrap(settings.window?.contentView)
         root.layoutSubtreeIfNeeded()
         let pages = ["General", "Shortcuts", "Quick Access", "Recording", "Screenshots", "Annotate", "Advanced", "About"]
-        let icons = ["Gear", "Keyboard", "TaskView", "Video", "Camera", "Pen", "Sliders", "Info"]
+        let icons = ["gearshape", "keyboard", "rectangle.bottomthird.inset.filled", "video", "camera", "pencil.and.outline", "slider.horizontal.3", "info.circle"]
         XCTAssertEqual(settings.pageCount, pages.count)
         let buttons: [ChromeButton] = descendants(of: root)
         for (page, icon) in zip(pages, icons) {
             let button = try XCTUnwrap(buttons.first { $0.title == page && $0.iconAbove })
-            XCTAssertEqual(button.glyph, icon)
+            XCTAssertEqual(button.fallbackSymbol, icon)
+            XCTAssertNotNil(NSImage(systemSymbolName: icon, accessibilityDescription: nil))
             button.performClick(nil)
             root.layoutSubtreeIfNeeded()
             XCTAssertEqual(settings.selectedPage, page)
@@ -24,13 +25,13 @@ final class RC5ParityTests: XCTestCase {
     }
 
     @MainActor
-    func testAfterCaptureMatrixUpdatesRecordingAndScreenshotIndependently() throws {
+    func testAfterCaptureControlsUpdatesRecordingAndScreenshotIndependently() throws {
         var latest = Settings()
         let window = SettingsWindow(settings: latest, conflicts: [], update: { latest = $0; return [] })
         let root = try XCTUnwrap(window.window?.contentView)
         let buttons: [ChromeButton] = descendants(of: root)
         let recording = try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Recording: Copy file to clipboard" })
-        let screenshot = try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Screenshot: Copy file to clipboard" })
+        let screenshot = try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Screenshot: Copy to clipboard" })
         recording.performClick(nil)
         XCTAssertEqual(latest.recordingAfter, [.copy, .thumbnail])
         XCTAssertTrue(latest.after.contains(.copy))
