@@ -30,10 +30,12 @@ public class TrayMenuLayoutTests
         {
             ["All-in-One"]="reticle", ["Capture Area"]="area", ["Capture Previous Area"]="previous",
             ["Capture Fullscreen"]="display", ["Capture Window"]="window", ["Capture Fullscreen (Self-Timer)"]="timer",
-            ["Scrolling Capture"]="scroll", ["Record Screen"]="video", ["Capture Text (OCR)"]="ocr",
+            ["Scrolling Capture"]="scroll", ["Record Screen"]="video", ["Record Display…"]="videoPlus", ["Capture Text (OCR)"]="ocr",
             ["Color Picker"]="color", ["Measure"]="ruler", ["Capture History"]="history", ["Open Image…"]="photo",
             ["Restore Last Overlay"]="restore", ["Settings…"]="gear", ["Quit WinShot"]="power"
         };
+        Assert.Equal(expected.Keys, menu.Items.OfType<WF.ToolStripMenuItem>()
+            .Select(item => item.Text!).Where(expected.ContainsKey));
         var images = new HashSet<string>();
         foreach (var (title, key) in expected)
         {

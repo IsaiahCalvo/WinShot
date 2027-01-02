@@ -1003,16 +1003,16 @@ public partial class App : Application
         more.DropDownItems.Add(Row("Capture window with background", null, "capture-window-background", "window"));
         more.DropDownItems.Add(Row("Capture display…", null, "capture-display", "display"));
         more.DropDownItems.Add(Row("Capture region (self-timer)", null, "self-timer-region", "timer"));
-        more.DropDownItems.Add(Row("Horizontal scrolling capture", null, "scroll-horizontal", "scroll"));
+        more.DropDownItems.Add(Row("Scrolling capture (right)", null, "scroll-horizontal", "scroll"));
         more.DropDownItems.Add(Row("Scrolling capture (upward)", null, "scroll-up", "scroll"));
         more.DropDownItems.Add(Row("Open clipboard image", s.HotkeyLoadClipboard, "clipboard", "clipboard"));
         menu.Items.Add(more);
         menu.Items.Add(new WF.ToolStripSeparator());
         menu.Items.Add(Row("Record Screen", s.HotkeyRecord, "record", "video"));
+        menu.Items.Add(Row("Record Display…", null, "record-display", "videoPlus"));
         menu.Items.Add(Row("Capture Text (OCR)", s.HotkeyOcr, "ocr", "ocr"));
         menu.Items.Add(Row("Color Picker", s.HotkeyPickColor, "pick-color", "color"));
         menu.Items.Add(Row("Measure", s.HotkeyMeasure, "measure", "ruler"));
-        menu.Items.Add(Row("Record display…", null, "record-display", "display"));
         menu.Items.Add(new WF.ToolStripSeparator());
         menu.Items.Add(Row("Capture History", s.HotkeyHistory, "history", "history"));
         menu.Items.Add(Row("Open Image…", null, "open-image", "photo"));
@@ -1032,7 +1032,6 @@ public partial class App : Application
         menu.Items.Add(recentColors);
         menu.Items.Add(new WF.ToolStripSeparator());
         menu.Items.Add(Row("Settings…", null, "settings", "gear"));
-        menu.Items.Add(new WF.ToolStripSeparator());
         // Dynamic "Update available" item — hidden until a check finds a newer release.
         var update = Row("Install update", null, "install-update", "previous");
         update.Visible = false;

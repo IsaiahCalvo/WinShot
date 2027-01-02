@@ -591,26 +591,26 @@
                                         <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource MatrixColHead}"
                                                    HorizontalAlignment="Left" Text="Action"/>
 
-                                        <!-- Row: Show Quick Access Overlay -->
+                                        <!-- Row: Copy to clipboard -->
                                         <Rectangle Grid.Row="1" Grid.ColumnSpan="3" VerticalAlignment="Top" Style="{StaticResource GroupSep}"/>
-                                        <CheckBox Grid.Row="1" Grid.Column="1" x:Name="ScreenshotShowOverlayCheck" Style="{StaticResource MatrixCheck}"/>
-                                        <CheckBox Grid.Row="1" Grid.Column="2" x:Name="RecordingShowOverlayCheck" Style="{StaticResource MatrixCheck}"/>
+                                        <CheckBox Grid.Row="1" Grid.Column="1" x:Name="ScreenshotCopyCheck" Style="{StaticResource MatrixCheck}"/>
+                                        <CheckBox Grid.Row="1" Grid.Column="2" x:Name="RecordingCopyCheck" Style="{StaticResource MatrixCheck}"/>
                                         <TextBlock Grid.Row="1" Grid.Column="0" Foreground="{StaticResource TextPrimaryBrush}"
-                                                   FontSize="{StaticResource TextBodyLg}" VerticalAlignment="Center" Text="Show Quick Access Overlay"/>
-
-                                        <!-- Row: Copy file to clipboard -->
-                                        <Rectangle Grid.Row="2" Grid.ColumnSpan="3" VerticalAlignment="Top" Style="{StaticResource GroupSep}"/>
-                                        <CheckBox Grid.Row="2" Grid.Column="1" x:Name="ScreenshotCopyCheck" Style="{StaticResource MatrixCheck}"/>
-                                        <CheckBox Grid.Row="2" Grid.Column="2" x:Name="RecordingCopyCheck" Style="{StaticResource MatrixCheck}"/>
-                                        <TextBlock Grid.Row="2" Grid.Column="0" Foreground="{StaticResource TextPrimaryBrush}"
                                                    FontSize="{StaticResource TextBodyLg}" VerticalAlignment="Center" Text="Copy to clipboard"/>
 
                                         <!-- Row: Save -->
-                                        <Rectangle Grid.Row="3" Grid.ColumnSpan="3" VerticalAlignment="Top" Style="{StaticResource GroupSep}"/>
-                                        <CheckBox Grid.Row="3" Grid.Column="1" x:Name="ScreenshotSaveCheck" Style="{StaticResource MatrixCheck}"/>
-                                        <TextBlock Grid.Row="3" Grid.Column="2" Style="{StaticResource MatrixNA}"/>
-                                        <TextBlock Grid.Row="3" Grid.Column="0" Foreground="{StaticResource TextPrimaryBrush}"
+                                        <Rectangle Grid.Row="2" Grid.ColumnSpan="3" VerticalAlignment="Top" Style="{StaticResource GroupSep}"/>
+                                        <CheckBox Grid.Row="2" Grid.Column="1" x:Name="ScreenshotSaveCheck" Style="{StaticResource MatrixCheck}"/>
+                                        <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource MatrixNA}"/>
+                                        <TextBlock Grid.Row="2" Grid.Column="0" Foreground="{StaticResource TextPrimaryBrush}"
                                                    FontSize="{StaticResource TextBodyLg}" VerticalAlignment="Center" Text="Save automatically"/>
+
+                                        <!-- Row: Show Quick Access overlay -->
+                                        <Rectangle Grid.Row="3" Grid.ColumnSpan="3" VerticalAlignment="Top" Style="{StaticResource GroupSep}"/>
+                                        <CheckBox Grid.Row="3" Grid.Column="1" x:Name="ScreenshotShowOverlayCheck" Style="{StaticResource MatrixCheck}"/>
+                                        <CheckBox Grid.Row="3" Grid.Column="2" x:Name="RecordingShowOverlayCheck" Style="{StaticResource MatrixCheck}"/>
+                                        <TextBlock Grid.Row="3" Grid.Column="0" Foreground="{StaticResource TextPrimaryBrush}"
+                                                   FontSize="{StaticResource TextBodyLg}" VerticalAlignment="Center" Text="Show Quick Access overlay"/>
 
                                         <!-- Row: Open Annotate tool (screenshot only) -->
                                         <Rectangle Grid.Row="4" Grid.ColumnSpan="3" VerticalAlignment="Top" Style="{StaticResource GroupSep}"/>
@@ -1435,33 +1435,33 @@
                                 </DockPanel>
                                 <Rectangle Style="{StaticResource GroupSep}"/>
                                 <DockPanel Style="{StaticResource Row}">
-                                    <CheckBox x:Name="OcrAutoCopyCheck" Content="Automatically copy captured text to clipboard"/>
+                                    <CheckBox x:Name="OcrAutoCopyCheck" Content="Automatically copy text to clipboard"/>
                                 </DockPanel>
                                 <Rectangle Style="{StaticResource GroupSep}"/>
                                 <DockPanel Style="{StaticResource Row}">
-                                    <CheckBox x:Name="OcrShowCardCheck" Content="Show OCR result card in the bottom-right corner"/>
+                                    <CheckBox x:Name="OcrShowCardCheck" Content="Show result card at bottom right"/>
                                 </DockPanel>
                                 <Rectangle Style="{StaticResource GroupSep}"/>
                                 <DockPanel Style="{StaticResource Row}" IsEnabled="{Binding IsChecked, ElementName=OcrShowCardCheck}">
-                                    <TextBlock Style="{StaticResource RowLabel}" Text="Dismiss card after"/>
+                                    <TextBlock Style="{StaticResource RowLabel}" Text="Dismiss card"/>
                                     <ComboBox x:Name="OcrDismissCombo">
-                                        <ComboBoxItem Content="3 s" Tag="3"/>
-                                        <ComboBoxItem Content="5 s" Tag="5"/>
-                                        <ComboBoxItem Content="8 s" Tag="8"/>
+                                        <ComboBoxItem Content="3 seconds" Tag="3"/>
+                                        <ComboBoxItem Content="5 seconds" Tag="5"/>
+                                        <ComboBoxItem Content="8 seconds" Tag="8"/>
                                         <ComboBoxItem Content="Manual" Tag="0"/>
                                     </ComboBox>
                                 </DockPanel>
                                 <Rectangle Style="{StaticResource GroupSep}"/>
                                 <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="OcrJoinLinesCheck" Content="Join recognized lines"/>
+                                </DockPanel>
+                                <Rectangle Style="{StaticResource GroupSep}"/>
+                                <DockPanel Style="{StaticResource Row}">
+                                    <CheckBox x:Name="OcrDetectLinksCheck" Content="Detect links in recognized text"/>
+                                </DockPanel>
+                                <Rectangle Style="{StaticResource GroupSep}"/>
+                                <DockPanel Style="{StaticResource Row}">
                                     <CheckBox x:Name="OcrDetectQrCheck" Content="Detect QR codes"/>
-                                </DockPanel>
-                                <Rectangle Style="{StaticResource GroupSep}"/>
-                                <DockPanel Style="{StaticResource Row}">
-                                    <CheckBox x:Name="OcrJoinLinesCheck" Content="Join line breaks automatically"/>
-                                </DockPanel>
-                                <Rectangle Style="{StaticResource GroupSep}"/>
-                                <DockPanel Style="{StaticResource Row}">
-                                    <CheckBox x:Name="OcrDetectLinksCheck" Content="Offer to open a detected link"/>
                                 </DockPanel>
                             </StackPanel>
                         </Border>

@@ -145,6 +145,7 @@ const struct { PCWSTR text; PCWSTR command; const char* icon; } menuItems[] = {
     {L"Capture Fullscreen (Self-Timer)", L"self-timer", capture_menu::timer},
     {L"Scrolling Capture", L"scrolling", capture_menu::scroll},
     {L"Record Screen", L"record", capture_menu::video},
+    {L"Record Display\u2026", L"record-display", capture_menu::videoPlus},
     {L"Capture Text (OCR)", L"ocr", capture_menu::ocr},
     {L"Color Picker", L"pick-color", capture_menu::color},
     {L"Measure", L"measure", capture_menu::ruler},
@@ -216,7 +217,7 @@ class Host {
         theme.hbrBack = background;
         SetMenuInfo(popup, &theme);
         for (UINT i = 0; i < ARRAYSIZE(menuItems); ++i) {
-            if (i == 7 || i == 11 || i == 14) AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+            if (i == 7 || i == 12 || i == 15) AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
             MENUITEMINFOW row{sizeof(row)};
             row.fMask = MIIM_ID | MIIM_FTYPE | MIIM_STRING;
             row.wID = i + 1;
